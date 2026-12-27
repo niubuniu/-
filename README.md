@@ -3,7 +3,7 @@
 登录 VPS 终端（支持 root 用户），执行以下命令即可启动交互菜单：
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone/refs/heads/main/sh.sh)"
+bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh)
 ```
 
 ## 主菜单与管理功能
