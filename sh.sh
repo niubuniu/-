@@ -2686,7 +2686,7 @@ function feature_rotate_credentials() {
     pause_any_key
 }
 
-# ==================== 11. BBR 加速 ====================
+# ==================== 10. BBR 加速 ====================
 function feature_bbr_enable() {
     optimize_network_4k
     echo ""
@@ -4295,10 +4295,10 @@ function main_menu() {
         echo -e "  5. ${GREEN}修改单个协议端口${NC}"
         echo -e "  6. ${GREEN}更换UUID与密码${NC}"
         echo -e "  7. ${GREEN}更新内核${NC}"
-        echo -e "  8. ${GREEN}协议管理 (删除 / 恢复某个协议)${NC}"
+        echo -e "  8. ${GREEN}协议管理(删除/恢复某个协议)${NC}"
         echo -e "  9. ${GREEN}查看运行日志${NC}"
-        echo -e " 10. ${RED}完全卸载清理服务${NC}"
-        echo -e " 11. ${GREEN}BBR 加速 (开启/关闭/查看)${NC}"
+        echo -e " 10. ${GREEN}BBR加速(开启/关闭/查看)${NC}"
+        echo -e " 11. ${RED}完全卸载${NC}"
         echo -e "  0. ${YELLOW}退出脚本${NC}"
         echo -e "${CYAN}==================================================================${NC}"
         read -p "请输入选项 [0-11]: " menu_choice || { echo ""; exit 0; }
@@ -4312,11 +4312,11 @@ function main_menu() {
             7) feature_update_kernels ;;
             8) feature_protocol_management ;;
             9) feature_view_logs ;;
-            10)
+            10) feature_bbr_menu ;;
+            11)
                 uninstall_all
                 pause_any_key
                 ;;
-            11) feature_bbr_menu ;;
             0) exit 0 ;;
             *) echo -e "${RED}无效选项，请重新输入！${NC}"; sleep 1 ;;
         esac
