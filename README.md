@@ -15,7 +15,7 @@ bash -c "$(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone/refs/h
 | `3` | 重启全部代理服务 | 按 `/opt/suoha_quick/restart.env` 白名单参数重新拉起全部已启用服务 |
 | `4` | 更换全部代理端口 | 重新分配直连端口段与 Argo 本地入口组，自动避开现有订阅端口并放行防火墙（订阅端口与随机路径请在菜单 `6` 更换） |
 | `5` | 修改单个协议端口 | 支持 12 个协议 + Argo 入口组，自动校验范围与端口冲突（订阅服务端口请在菜单 `6` 更换） |
-| `6` | 更换UUID/密码/订阅路径端口 | 二级菜单可按序号单独或全部轮换：UUID、通用密码、Shadowsocks IPv6 密码、Snell PSK、Reality 密钥/ShortID、派生路径/用户名、订阅随机安全路径、本机订阅端口（`7` 为全部轮换） |
+| `6` | 更换UUID/密码/订阅路径端口 | 二级菜单可按序号单独或全部轮换：UUID、通用密码、Shadowsocks IPv6 密码、Snell PSK、Reality 密钥/ShortID、派生路径/用户名、订阅随机安全路径（`7`）、本机订阅端口（`8`），`9` 为全部轮换 |
 | `7` | 更新内核 | 全部或单独更新 sing-box / cloudflared / Snell / Juicity / Brook / Mita / Sudoku，临时下载校验、保留 `.bak` 后原子替换并重启；GitHub 资源直连失败时自动切换公用 GitHub 代理重试 |
 | `8` | 协议管理(删除/恢复某个协议) | 停用 / 恢复指定协议，自动同步 sing-box 入站、独立服务、节点链接、订阅与重启项；状态持久化到 `DISABLED_PROTOCOLS` |
 | `9` | 查看运行日志 | 查看各服务日志、日志汇总、服务进程与端口监听状态、订阅文件状态 |

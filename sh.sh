@@ -20,7 +20,7 @@ NAT_SUB_PORT=""
 
 # 版本标记，便于确认服务器上运行的是最新合并版
 # 格式: YYYYMMDD + 4 位当日序号 (如 202612160001)，后续依次递增 202612160002 / 0003 ...
-SCRIPT_VERSION="202612280004"
+SCRIPT_VERSION="202612280005"
 
 # ---- 兼容层: 确保在 bash 下运行 (Alpine 默认只有 busybox sh) ----
 if [ -z "$BASH_VERSION" ]; then
@@ -2739,7 +2739,7 @@ function rotate_gen_sub_token() {
 }
 
 # 选择新的订阅端口，成功时写入全局变量 ROTATE_NEW_SUB_PORT
-# choice_kind: 7=全部更换（独立IP自动随机）/ 9=单独更换端口（允许手动输入或回车随机）
+# choice_kind: 9=全部更换（独立IP自动随机）/ 8=单独更换端口（允许手动输入或回车随机）
 # 返回 0=成功 / 1=用户取消 / 2=随机生成失败
 function rotate_select_new_sub_port() {
     local choice_kind="$1"
@@ -2773,7 +2773,7 @@ function rotate_select_new_sub_port() {
         done
     fi
 
-    if [ "$choice_kind" == "9" ]; then
+    if [ "$choice_kind" == "8" ]; then
         read -p "请输入新的订阅端口 (1024-65535，直接回车自动随机): " input_port || { echo ""; return 1; }
         while [ -n "$input_port" ]; do
             if [[ "$input_port" =~ ^[0-9]{1,6}$ ]]; then
@@ -2833,9 +2833,9 @@ function feature_rotate_credentials() {
         echo -e "  4. ${GREEN}Snell PSK${NC}"
         echo -e "  5. ${GREEN}Reality X25519 密钥对与 ShortID${NC}"
         echo -e "  6. ${GREEN}派生路径 / 用户名${NC}（Argo WS 路径、gRPC serviceName、Naive 用户名、Mieru 用户名）"
-        echo -e "  7. ${YELLOW}更换全部凭证${NC}（同时轮换以上 1-6 及 8-9 全部，含订阅端口与随机安全路径）"
-        echo -e "  8. ${GREEN}订阅随机安全路径${NC}（订阅 URL 的 /<token> 路径）"
-        echo -e "  9. ${GREEN}本机订阅端口${NC}（${sub_port}）"
+        echo -e "  7. ${GREEN}订阅随机安全路径${NC}（订阅 URL 的 /<token> 路径）"
+        echo -e "  8. ${GREEN}本机订阅端口${NC}（${sub_port}）"
+        echo -e "  9. ${YELLOW}更换全部凭证${NC}（同时轮换以上 1-8 全部，含订阅端口与随机安全路径）"
         echo -e "  0. ${YELLOW}返回主菜单${NC}"
         echo -e "${CYAN}==================================================================${NC}"
         read -p "请输入选项 [0-9]: " choice || { echo ""; return; }
@@ -2853,9 +2853,9 @@ function feature_rotate_credentials() {
             4) action_label="Snell PSK"; action_detail="Snell 双栈" ;;
             5) action_label="Reality X25519 密钥对与 ShortID"; action_detail="VLESS Reality Vision / gRPC" ;;
             6) action_label="派生路径 / 用户名"; action_detail="Argo WS 路径、gRPC serviceName、Naive 用户名、Mieru 用户名" ;;
-            7) action_label="全部（凭证 / 订阅路径 / 订阅端口）"; action_detail="UUID、通用密码、SS 密码、Snell PSK、Reality 密钥与 ShortID、派生路径 / 用户名、订阅随机安全路径、本机订阅端口" ;;
-            8) action_label="订阅随机安全路径"; action_detail="订阅 URL 路径 /<token>（旧订阅链接立即失效）" ;;
-            9) action_label="本机订阅端口"; action_detail="订阅 HTTP 服务端口（旧订阅链接中的端口将失效）" ;;
+            7) action_label="订阅随机安全路径"; action_detail="订阅 URL 路径 /<token>（旧订阅链接立即失效）" ;;
+            8) action_label="本机订阅端口"; action_detail="订阅 HTTP 服务端口（旧订阅链接中的端口将失效）" ;;
+            9) action_label="全部（凭证 / 订阅路径 / 订阅端口）"; action_detail="UUID、通用密码、SS 密码、Snell PSK、Reality 密钥与 ShortID、派生路径 / 用户名、订阅随机安全路径、本机订阅端口" ;;
         esac
         echo ""
         echo -e "即将更换：${GREEN}${action_label}${NC}"
@@ -2868,7 +2868,7 @@ function feature_rotate_credentials() {
         esac
 
         local new_sub_port=""
-        if [ "$choice" == "7" ] || [ "$choice" == "9" ]; then
+        if [ "$choice" == "8" ] || [ "$choice" == "9" ]; then
             local sub_rc=0
             rotate_select_new_sub_port "$choice" "$VPS_MODE" "$sub_port" || sub_rc=$?
             if [ $sub_rc -eq 1 ]; then
@@ -2888,7 +2888,7 @@ function feature_rotate_credentials() {
         local changed_uuid=0 changed_password=0 changed_ss=0 changed_snell=0 changed_reality=0 changed_paths=0 changed_sub_token=0 changed_sub_port=0
 
         # 先生成并校验所有新值，失败时不写入任何配置
-        if [ "$choice" == "1" ] || [ "$choice" == "7" ]; then
+        if [ "$choice" == "1" ] || [ "$choice" == "9" ]; then
             new_uuid=$(rotate_gen_uuid)
             if [ -z "$new_uuid" ]; then
                 echo -e "${RED}生成 UUID 失败，未做任何修改。${NC}"
@@ -2897,7 +2897,7 @@ function feature_rotate_credentials() {
             fi
         fi
 
-        if [ "$choice" == "5" ] || [ "$choice" == "7" ]; then
+        if [ "$choice" == "5" ] || [ "$choice" == "9" ]; then
             if [ ! -x "$dir/sing-box" ]; then
                 echo -e "${RED}未找到 Sing-box 内核，无法生成 Reality 密钥，未做任何修改。${NC}"
                 pause_any_key
@@ -2913,7 +2913,7 @@ function feature_rotate_credentials() {
             fi
         fi
 
-        if [ "$choice" == "8" ] || [ "$choice" == "7" ]; then
+        if [ "$choice" == "7" ] || [ "$choice" == "9" ]; then
             new_sub_token=$(rotate_gen_sub_token)
             if [ -z "$new_sub_token" ] || [ "$new_sub_token" == "$sub_token" ]; then
                 echo -e "${RED}生成新的订阅随机路径失败，未做任何修改。${NC}"
@@ -2935,24 +2935,24 @@ function feature_rotate_credentials() {
             changed_reality=1
         fi
 
-        if [ "$choice" == "2" ] || [ "$choice" == "7" ]; then
+        if [ "$choice" == "2" ] || [ "$choice" == "9" ]; then
             password_all=$(openssl rand -hex 12)
             changed_password=1
         fi
 
-        if [ "$choice" == "3" ] || [ "$choice" == "7" ]; then
+        if [ "$choice" == "3" ] || [ "$choice" == "9" ]; then
             ss_password=$(openssl rand -hex 12)
             ss_method="aes-128-gcm"
             changed_ss=1
         fi
 
-        if [ "$choice" == "4" ] || [ "$choice" == "7" ]; then
+        if [ "$choice" == "4" ] || [ "$choice" == "9" ]; then
             snell_psk=$(rotate_gen_snell_psk)
             changed_snell=1
         fi
 
-        if [ "$choice" == "6" ] || [ "$choice" == "7" ]; then
-            if [ "$choice" == "7" ] && [ -n "$new_uuid" ]; then
+        if [ "$choice" == "6" ] || [ "$choice" == "9" ]; then
+            if [ "$choice" == "9" ] && [ -n "$new_uuid" ]; then
                 new_short_id=$(echo "$new_uuid" | awk -F- '{print $1}')
             fi
             if [ -z "$new_short_id" ]; then
