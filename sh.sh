@@ -20,7 +20,7 @@ NAT_SUB_PORT=""
 
 # 版本标记，便于确认服务器上运行的是最新合并版
 # 格式: YYYYMMDD + 4 位当日序号 (如 202612160001)，后续依次递增 202612160002 / 0003 ...
-SCRIPT_VERSION="202612270001"
+SCRIPT_VERSION="202612280004"
 
 # ---- 兼容层: 确保在 bash 下运行 (Alpine 默认只有 busybox sh) ----
 if [ -z "$BASH_VERSION" ]; then
@@ -1359,6 +1359,122 @@ function is_elf_binary() {
     [ "$magic" == "7f454c46" ]
 }
 
+# ==================== GitHub 下载与公用代理回退 ====================
+# 公用 GitHub 加速前缀（直连失败时按顺序尝试，仅用于 GitHub 资源）
+GITHUB_PROXY_PREFIXES=(
+    "https://gh-proxy.com/"
+    "https://gh-proxy.org/"
+    "https://edgeone.gh-proxy.org/"
+    "https://ghproxy.net/"
+    "https://hk.gh-proxy.org/"
+    "https://ghproxy.stevenzxs.cn/"
+    "https://gh.dpik.top/"
+)
+
+# 判断文件是否为代理返回的 HTML 错误页
+function is_html_error_page() {
+    local f="$1"
+    [ -s "$f" ] || return 0
+    LC_ALL=C grep -aqiE '^[[:space:]]*(<!doctype[[:space:]]+html|<html)' "$f" 2>/dev/null
+}
+
+# 判断文件是否为 Debian .deb (ar 归档魔数 !<arch>\n)
+function is_deb_file() {
+    local f="$1"
+    [ -s "$f" ] || return 1
+    local magic=""
+    magic=$(head -c 8 "$f" 2>/dev/null | od -An -tx1 2>/dev/null | tr -d ' \n\r')
+    [ "$magic" == "213c617263683e0a" ]
+}
+
+# 校验下载结果，防止将错误页/损坏文件当作有效资源
+function validate_downloaded_file() {
+    local f="$1"
+    local mode="${2:-nonempty}"
+    [ -s "$f" ] || return 1
+    if is_html_error_page "$f"; then
+        return 1
+    fi
+    case "$mode" in
+        nonempty) return 0 ;;
+        elf) is_elf_binary "$f" ;;
+        tar_gz) tar -tzf "$f" >/dev/null 2>&1 ;;
+        zip) unzip -t "$f" >/dev/null 2>&1 ;;
+        deb) is_deb_file "$f" ;;
+        json) LC_ALL=C grep -aqm1 -E '^[[:space:]]*[{\[]' "$f" 2>/dev/null ;;
+        *) return 0 ;;
+    esac
+}
+
+# 下载 GitHub 资源：直连优先，失败后依次尝试公用 GitHub 代理
+# 用法: github_download_with_fallback <url> <dest> [nonempty|elf|tar_gz|zip|deb|json] [连接超时秒] [总超时秒, 0=不限]
+function github_download_with_fallback() {
+    local url="$1"
+    local dest="$2"
+    local mode="${3:-nonempty}"
+    local connect_timeout="${4:-8}"
+    local max_time="${5:-0}"
+    local -a candidates=("$url")
+    local use_proxy=0
+    case "$url" in
+        https://github.com/*|https://api.github.com/*|https://raw.githubusercontent.com/*)
+            use_proxy=1
+            ;;
+    esac
+    if [ $use_proxy -eq 1 ] && [ ${#GITHUB_PROXY_PREFIXES[@]} -gt 0 ]; then
+        local prefix
+        for prefix in "${GITHUB_PROXY_PREFIXES[@]}"; do
+            candidates+=("${prefix}${url}")
+        done
+    fi
+
+    local tmp_dl="${dest}.part.$$"
+    local candidate=""
+    local host=""
+    local idx=0
+    local total=${#candidates[@]}
+    for candidate in "${candidates[@]}"; do
+        idx=$((idx+1))
+        rm -f "$tmp_dl"
+        if [ $idx -gt 1 ]; then
+            host="${candidate#*://}"
+            host="${host%%/*}"
+            echo -e "\n${YELLOW}直连失败，切换公用 GitHub 代理 (${idx}/${total}): ${host} ...${NC}" >&2
+        fi
+        if [ "$max_time" -gt 0 ]; then
+            if curl -fsSL --connect-timeout "$connect_timeout" --max-time "$max_time" "$candidate" -o "$tmp_dl" 2>/dev/null \
+                && validate_downloaded_file "$tmp_dl" "$mode"; then
+                mv -f "$tmp_dl" "$dest" 2>/dev/null || { rm -f "$tmp_dl"; return 1; }
+                return 0
+            fi
+        else
+            if curl -fsSL --connect-timeout "$connect_timeout" --speed-time 45 --speed-limit 512 "$candidate" -o "$tmp_dl" 2>/dev/null \
+                && validate_downloaded_file "$tmp_dl" "$mode"; then
+                mv -f "$tmp_dl" "$dest" 2>/dev/null || { rm -f "$tmp_dl"; return 1; }
+                return 0
+            fi
+        fi
+        rm -f "$tmp_dl"
+    done
+    rm -f "$tmp_dl"
+    return 1
+}
+
+# 获取 GitHub API / 文本内容（自动走直连 + 公用代理回退）
+function github_fetch_text() {
+    local url="$1"
+    local timeout="${2:-25}"
+    local tmp_file=""
+    tmp_file=$(mktemp 2>/dev/null) || tmp_file="/tmp/suoha_gh_text.$$.$RANDOM"
+    if github_download_with_fallback "$url" "$tmp_file" json 8 "$timeout"; then
+        cat "$tmp_file"
+        rm -f "$tmp_file"
+        return 0
+    fi
+    rm -f "$tmp_file"
+    return 1
+}
+
 # 原子替换内核二进制：先暂存到 .new，校验通过后 mv 覆盖运行中的旧文件 (避免 ETXTBSY)
 # 替换前保留旧版 ${dst}.bak，必要可手动回退
 function install_binary_atomic() {
@@ -1377,8 +1493,12 @@ function install_binary_atomic() {
 
 function download_singbox() {
     show_progress 14 "正在获取官方 Sing-box 稳定版核心..."
-    local sb_version
-    sb_version=$(curl -s --connect-timeout 10 https://api.github.com/repos/SagerNet/sing-box/releases/latest | grep '"tag_name":' | sed -E 's/.*"v([^"]+)".*/\1/' | head -n 1)
+    local sb_version=""
+    local sb_api=""
+    sb_api=$(github_fetch_text "https://api.github.com/repos/SagerNet/sing-box/releases/latest" 25 || true)
+    if [ -n "$sb_api" ]; then
+        sb_version=$(printf '%s\n' "$sb_api" | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"v?([^"]+)".*/\1/p' | head -n 1)
+    fi
     if [ -z "$sb_version" ]; then
         sb_version="1.12.12"
     fi
@@ -1387,7 +1507,8 @@ function download_singbox() {
     local tmp_dir="/opt/suoha_quick/.tmp_dl_singbox"
     rm -rf "$tmp_dir"
     mkdir -p "$tmp_dir"
-    if curl -fsSL --connect-timeout 15 "https://github.com/SagerNet/sing-box/releases/download/v${sb_version}/sing-box-${sb_version}-${arch_sb}.tar.gz" -o "$tmp_dir/sb.tar.gz" \
+    local sb_url="https://github.com/SagerNet/sing-box/releases/download/v${sb_version}/sing-box-${sb_version}-${arch_sb}.tar.gz"
+    if github_download_with_fallback "$sb_url" "$tmp_dir/sb.tar.gz" tar_gz \
         && [ -s "$tmp_dir/sb.tar.gz" ] \
         && tar -xzf "$tmp_dir/sb.tar.gz" -C "$tmp_dir" >/dev/null 2>&1; then
         local bin_path=""
@@ -1410,7 +1531,8 @@ function download_cloudflared() {
     show_progress 24 "正在下载 Cloudflare Argo 隧道组件..."
     local tmp_bin="/opt/suoha_quick/.cloudflared.new"
     rm -f "$tmp_bin"
-    if curl -fsSL --connect-timeout 15 "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-${arch_cf}" -o "$tmp_bin" \
+    local cf_url="https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-${arch_cf}"
+    if github_download_with_fallback "$cf_url" "$tmp_bin" elf \
         && [ -s "$tmp_bin" ]; then
         chmod +x "$tmp_bin" 2>/dev/null
         if "$tmp_bin" --version >/dev/null 2>&1; then
@@ -1451,7 +1573,8 @@ function download_juicity() {
     local tmp_dir="/opt/suoha_quick/.tmp_dl_juicity"
     rm -rf "$tmp_dir"
     mkdir -p "$tmp_dir"
-    if curl -fsSL --connect-timeout 15 "https://github.com/juicity/juicity/releases/latest/download/juicity-${arch_juicity}.zip" -o "$tmp_dir/juicity.zip" \
+    local juicity_url="https://github.com/juicity/juicity/releases/latest/download/juicity-${arch_juicity}.zip"
+    if github_download_with_fallback "$juicity_url" "$tmp_dir/juicity.zip" zip \
         && [ -s "$tmp_dir/juicity.zip" ] \
         && unzip -t "$tmp_dir/juicity.zip" >/dev/null 2>&1 \
         && unzip -oq "$tmp_dir/juicity.zip" -d "$tmp_dir/x" >/dev/null 2>&1; then
@@ -1472,7 +1595,8 @@ function download_brook() {
     show_progress 40 "正在下载 Brook 服务端..."
     local tmp_bin="/opt/suoha_quick/.brook.new"
     rm -f "$tmp_bin"
-    if curl -fsSL --connect-timeout 15 "https://github.com/txthinking/brook/releases/latest/download/brook_${arch_brook}" -o "$tmp_bin" \
+    local brook_url="https://github.com/txthinking/brook/releases/latest/download/brook_${arch_brook}"
+    if github_download_with_fallback "$brook_url" "$tmp_bin" elf \
         && is_elf_binary "$tmp_bin"; then
         if install_binary_atomic "$tmp_bin" /opt/suoha_quick/brook; then
             rm -f "$tmp_bin"
@@ -1499,13 +1623,18 @@ function download_mita() {
     local _bin=""
     local _systemd=0
 
+    local mita_api=""
+    mita_api=$(github_fetch_text "https://api.github.com/repos/enfein/mieru/releases/latest" 25 || true)
     local mita_tar_url=""
-    mita_tar_url=$(curl -s "https://api.github.com/repos/enfein/mieru/releases/latest" \
-        | grep -oE "https://github\.com/enfein/mieru/releases/download/[^\"]*mieru_[^\"]*_linux_${mieru_arch}\.tar\.gz" \
-        | tr -d '"' | head -n 1)
+    if [ -n "$mita_api" ]; then
+        mita_tar_url=$(printf '%s\n' "$mita_api" \
+            | grep -oE "https://github\.com/enfein/mieru/releases/download/[^\"]*mieru_[^\"]*_linux_${mieru_arch}\.tar\.gz" \
+            | tr -d '"' | head -n 1)
+    fi
     if [ -n "$mita_tar_url" ]; then
-        curl -sL "$mita_tar_url" -o "$tmp_dir/mieru.tar.gz"
-        if [ -s "$tmp_dir/mieru.tar.gz" ] && tar -xzf "$tmp_dir/mieru.tar.gz" -C "$tmp_dir" >/dev/null 2>&1; then
+        if github_download_with_fallback "$mita_tar_url" "$tmp_dir/mieru.tar.gz" tar_gz \
+            && [ -s "$tmp_dir/mieru.tar.gz" ] \
+            && tar -xzf "$tmp_dir/mieru.tar.gz" -C "$tmp_dir" >/dev/null 2>&1; then
             local mbin=""
             mbin=$(find "$tmp_dir" -type f -name "mita" 2>/dev/null | head -n 1)
             if [ -n "$mbin" ] && is_elf_binary "$mbin"; then
@@ -1519,12 +1648,14 @@ function download_mita() {
     # 兜底：若 tar.gz 不可用，再尝试 .deb 包 (Debian/Ubuntu)
     if [ -z "$_bin" ]; then
         local mita_deb_url=""
-        mita_deb_url=$(curl -s "https://api.github.com/repos/enfein/mieru/releases/latest" \
-            | grep -oE "https://github\.com/enfein/mieru/releases/download/[^\"]*mita_[^\"]*_${arch_mita}\.deb\"" \
-            | tr -d '"' | head -n 1)
+        if [ -n "$mita_api" ]; then
+            mita_deb_url=$(printf '%s\n' "$mita_api" \
+                | grep -oE "https://github\.com/enfein/mieru/releases/download/[^\"]*mita_[^\"]*_${arch_mita}\.deb\"" \
+                | tr -d '"' | head -n 1)
+        fi
         if [ -n "$mita_deb_url" ]; then
-            curl -sL "$mita_deb_url" -o "$tmp_dir/mita.deb"
-            if [ -s "$tmp_dir/mita.deb" ]; then
+            if github_download_with_fallback "$mita_deb_url" "$tmp_dir/mita.deb" deb \
+                && [ -s "$tmp_dir/mita.deb" ]; then
                 if command -v dpkg >/dev/null 2>&1 && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
                     if dpkg -i "$tmp_dir/mita.deb" >/dev/null 2>&1; then
                         if command -v mita >/dev/null 2>&1; then
@@ -1565,8 +1696,12 @@ function download_mita() {
 
 function download_sudoku() {
     show_progress 47 "正在下载 Sudoku 服务端..."
+    local sudoku_api=""
+    sudoku_api=$(github_fetch_text "https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases/latest" 25 || true)
     local sudoku_url=""
-    sudoku_url=$(curl -s "https://api.github.com/repos/SUDOKU-ASCII/sudoku/releases/latest" | grep -oE "https://github\.com/SUDOKU-ASCII/sudoku/releases/download/[^\"]*${arch_sudoku}[^\"]*" | head -n 1)
+    if [ -n "$sudoku_api" ]; then
+        sudoku_url=$(printf '%s\n' "$sudoku_api" | grep -oE "https://github\.com/SUDOKU-ASCII/sudoku/releases/download/[^\"]*${arch_sudoku}[^\"]*" | head -n 1)
+    fi
     if [ -z "$sudoku_url" ]; then
         return 1
     fi
@@ -1576,9 +1711,8 @@ function download_sudoku() {
     local ok=0
     if [[ "$sudoku_url" == *.tar.gz ]]; then
         mkdir -p "$tmp_dir/x"
-        if curl -fsSL --connect-timeout 15 "$sudoku_url" -o "$tmp_dir/sudoku.tar.gz" \
+        if github_download_with_fallback "$sudoku_url" "$tmp_dir/sudoku.tar.gz" tar_gz \
             && [ -s "$tmp_dir/sudoku.tar.gz" ] \
-            && tar -tzf "$tmp_dir/sudoku.tar.gz" >/dev/null 2>&1 \
             && tar -xzf "$tmp_dir/sudoku.tar.gz" -C "$tmp_dir/x" >/dev/null 2>&1; then
             local sbin=""
             sbin=$(find "$tmp_dir/x" -type f -name "*sudoku*" 2>/dev/null | head -n 1)
@@ -1590,9 +1724,8 @@ function download_sudoku() {
         fi
     elif [[ "$sudoku_url" == *.zip ]]; then
         mkdir -p "$tmp_dir/x"
-        if curl -fsSL --connect-timeout 15 "$sudoku_url" -o "$tmp_dir/sudoku.zip" \
+        if github_download_with_fallback "$sudoku_url" "$tmp_dir/sudoku.zip" zip \
             && [ -s "$tmp_dir/sudoku.zip" ] \
-            && unzip -t "$tmp_dir/sudoku.zip" >/dev/null 2>&1 \
             && unzip -oq "$tmp_dir/sudoku.zip" -d "$tmp_dir/x" >/dev/null 2>&1; then
             local sbin=""
             sbin=$(find "$tmp_dir/x" -type f -name "*sudoku*" 2>/dev/null | head -n 1)
@@ -1603,7 +1736,7 @@ function download_sudoku() {
             fi
         fi
     else
-        if curl -fsSL --connect-timeout 15 "$sudoku_url" -o "$tmp_dir/sudoku" \
+        if github_download_with_fallback "$sudoku_url" "$tmp_dir/sudoku" elf \
             && is_elf_binary "$tmp_dir/sudoku"; then
             if install_binary_atomic "$tmp_dir/sudoku" /opt/suoha_quick/sudoku; then
                 ok=1
@@ -2319,21 +2452,21 @@ function port_conflict_check() {
     return 1
 }
 
-# ==================== 4. 更换全部端口 ====================
+# ==================== 4. 更换全部代理端口 ====================
 function feature_change_all_ports() {
     clear
     echo -e "${CYAN}==================================================================${NC}"
-    echo -e "${GREEN}   更换全部端口（直连端口段 + Argo 本地入口组 + 订阅端口）${NC}"
+    echo -e "${GREEN}   更换全部代理端口（直连端口段 + Argo 本地入口组）${NC}"
     echo -e "${CYAN}==================================================================${NC}"
     if ! require_installed; then return; fi
     load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
 
     echo -e "当前直连端口段 : ${port_reality} - ${port_sudoku}"
     echo -e "当前 Argo 入口 : ${port_argo_entry} (VLESS ${port_argo_vl} / Trojan ${port_argo_tr})"
-    echo -e "当前订阅端口   : ${sub_port}"
-    echo -e "${YELLOW}更换后旧节点与旧订阅链接将全部失效，客户端需要重新导入订阅。${NC}"
+    echo -e "${YELLOW}更换后旧节点将全部失效，客户端需要重新导入订阅。${NC}"
+    echo -e "订阅端口与随机安全路径保持不变（如需更换请使用主菜单 6）。"
     local confirm=""
-    read -p "确认更换全部端口? 输入 y 确认，其他任意键取消: " confirm || { echo ""; return; }
+    read -p "确认更换全部代理端口? 输入 y 确认，其他任意键取消: " confirm || { echo ""; return; }
     case "$confirm" in
         y|Y|yes|YES) ;;
         *) echo -e "已取消。"; sleep 0.6; return ;;
@@ -2341,57 +2474,25 @@ function feature_change_all_ports() {
 
     local old_base="$port_reality"
     local old_entry="$port_argo_entry"
-    local old_sub="$sub_port"
 
-    # 1) 订阅端口
-    if [ "$VPS_MODE" == "2" ]; then
-        local input_nat=""
-        read -p "NAT VPS 订阅端口（商家映射端口，回车保持当前 ${NAT_SUB_PORT:-$sub_port}）: " input_nat || { echo ""; return; }
-        if [ -n "$input_nat" ]; then
-            while true; do
-                if [[ "$input_nat" =~ ^[0-9]{1,6}$ ]]; then
-                    input_nat=$((10#$input_nat))
-                    if [ "$input_nat" -ge 1024 ] && [ "$input_nat" -le 65535 ]; then
-                        NAT_SUB_PORT="$input_nat"
-                        sub_port="$input_nat"
-                        break
-                    fi
-                fi
-                read -p "端口无效（需 1024-65535），请重新输入 NAT 订阅端口: " input_nat || { echo ""; return; }
-            done
-        else
-            sub_port="${NAT_SUB_PORT:-$sub_port}"
-        fi
-    else
-        local new_sub=0
-        local s_try=0
-        while [ $s_try -lt 30 ]; do
-            new_sub=$((RANDOM%10000+25000))
-            if [ "$new_sub" != "$sub_port" ]; then
-                break
-            fi
-            s_try=$((s_try+1))
-        done
-        sub_port="$new_sub"
-        echo "$sub_port" > /etc/suoha_sub_port
-        NAT_SUB_PORT=""
-    fi
-
-    # 2) 直连端口段: 21000-24888, 保证 base+11 <= 24899；避免与 NAT 订阅端口冲突
+    # 1) 直连端口段: 21000-24888, 保证 base+11 <= 24899；仅避开现有订阅端口，不改动订阅端口
     local new_base=0
     local b_try=0
-    local k conflict
+    local k conflict cand_base
     while [ $b_try -lt 80 ]; do
         new_base=$((RANDOM%3889+21000))
         conflict=0
-        if [ "$VPS_MODE" == "2" ] && [[ "${NAT_SUB_PORT:-}" =~ ^[0-9]+$ ]]; then
-            for k in 0 1 2 3 4 5 6 7 8 9 10 11; do
-                if [ $((new_base+k)) -eq "$NAT_SUB_PORT" ]; then
-                    conflict=1
-                    break
-                fi
-            done
-        fi
+        for k in 0 1 2 3 4 5 6 7 8 9 10 11; do
+            cand_base=$((new_base+k))
+            if [[ "${NAT_SUB_PORT:-}" =~ ^[0-9]+$ ]] && [ "$cand_base" -eq "$NAT_SUB_PORT" ]; then
+                conflict=1
+                break
+            fi
+            if [[ "${sub_port:-}" =~ ^[0-9]+$ ]] && [ "$cand_base" -eq "$sub_port" ]; then
+                conflict=1
+                break
+            fi
+        done
         [ $conflict -eq 0 ] && break
         b_try=$((b_try+1))
     done
@@ -2409,7 +2510,7 @@ function feature_change_all_ports() {
     port_mieru=$((new_base+10))
     port_sudoku=$((new_base+11))
 
-    # 3) Argo 本地入口组: 10000-19999，避开 NAT 订阅端口 / 直连端口段 / 订阅端口
+    # 2) Argo 本地入口组: 10000-19999，避开 NAT 订阅端口 / 直连端口段 / 订阅端口
     local new_entry=0
     local e_try=0
     while [ $e_try -lt 80 ]; do
@@ -2430,9 +2531,9 @@ function feature_change_all_ports() {
     port_argo_vl=$((new_entry+1))
     port_argo_tr=$((new_entry+2))
 
-    # 4) 放行新端口防火墙
+    # 3) 放行新端口防火墙
     local fp
-    for fp in "$port_reality" "$port_anytls" "$port_hy2" "$port_tuic" "$port_snell" "$port_ss_v6" "$port_rel_grpc" "$port_naive" "$port_juicity" "$port_brook" "$port_mieru" "$port_sudoku" "$sub_port"; do
+    for fp in "$port_reality" "$port_anytls" "$port_hy2" "$port_tuic" "$port_snell" "$port_ss_v6" "$port_rel_grpc" "$port_naive" "$port_juicity" "$port_brook" "$port_mieru" "$port_sudoku"; do
         open_firewall_port "$fp"
     done
 
@@ -2442,7 +2543,7 @@ function feature_change_all_ports() {
     echo -e "${GREEN}全部端口更换完成！${NC}"
     echo -e "  直连端口段 : ${old_base} - $((old_base+11))  ->  ${port_reality} - ${port_sudoku}"
     echo -e "  Argo 入口  : ${old_entry} -> ${port_argo_entry} (VLESS ${port_argo_vl} / Trojan ${port_argo_tr})"
-    echo -e "  订阅端口   : ${old_sub} -> ${sub_port}"
+    echo -e "  订阅端口   : ${sub_port}（保持不变，如需更换请使用主菜单 6）"
     echo -e "${YELLOW}客户端旧配置已失效，请重新导入新的订阅链接（主菜单 2 查看节点及订阅）。${NC}"
     if [ "$old_entry" != "$port_argo_entry" ]; then
         echo -e "${YELLOW}提示：Argo 本地入口端口已变化。如 Cloudflare 控制台 Public Hostname 指向旧端口，请同步改为 ${port_argo_entry}。${NC}"
@@ -2473,11 +2574,10 @@ function feature_change_single_port() {
     echo -e "  11. Mieru                  ${GREEN}${port_mieru}${NC}"
     echo -e "  12. Sudoku                 ${GREEN}${port_sudoku}${NC}"
     echo -e "  13. Argo 本地入口组        ${GREEN}${port_argo_entry}${NC} (VLESS ${port_argo_vl} / Trojan ${port_argo_tr})"
-    echo -e "  14. 订阅服务端口           ${GREEN}${sub_port}${NC}"
     echo -e "   0. 返回主菜单"
 
     local choice=""
-    read -p "请选择要修改端口的协议 [0-14]: " choice || { echo ""; return; }
+    read -p "请选择要修改端口的协议 [0-13]: " choice || { echo ""; return; }
     local target="" skip=""
     case "$choice" in
         1) target="reality"; skip="reality" ;;
@@ -2493,7 +2593,6 @@ function feature_change_single_port() {
         11) target="mieru"; skip="mieru" ;;
         12) target="sudoku"; skip="sudoku" ;;
         13) target="argo_entry"; skip="argo_entry,argo_vl,argo_tr" ;;
-        14) target="sub"; skip="sub" ;;
         0|"") return ;;
         *) echo -e "${RED}无效选项。${NC}"; pause_any_key; return ;;
     esac
@@ -2513,7 +2612,6 @@ function feature_change_single_port() {
         mieru) cur_port="$port_mieru" ;;
         sudoku) cur_port="$port_sudoku" ;;
         argo_entry) cur_port="$port_argo_entry" ;;
-        sub) cur_port="$sub_port" ;;
     esac
 
     local newp=""
@@ -2584,16 +2682,6 @@ function feature_change_single_port() {
             port_argo_vl=$((newp+1))
             port_argo_tr=$((newp+2))
             ;;
-        sub)
-            if [ "$VPS_MODE" == "2" ]; then
-                NAT_SUB_PORT="$newp"
-            else
-                echo "$newp" > /etc/suoha_sub_port
-                NAT_SUB_PORT=""
-            fi
-            sub_port="$newp"
-            open_firewall_port "$newp"
-            ;;
     esac
 
     echo -e "\n${YELLOW}正在应用新端口并重启全部服务...${NC}"
@@ -2609,81 +2697,328 @@ function feature_change_single_port() {
     pause_any_key
 }
 
-# ==================== 6. 更换 UUID 与密码 ====================
+# ==================== 6. 更换 UUID / 密码 / 订阅路径端口 ====================
+# 生成随机 UUID（优先内核接口，失败回退 openssl）
+function rotate_gen_uuid() {
+    local v=""
+    v=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d ' \r\n')
+    if [ -z "$v" ]; then
+        v=$(openssl rand -hex 16 | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/')
+    fi
+    echo "$v"
+}
+
+# 生成 8 位十六进制短标识（用于派生路径/用户名）
+function rotate_gen_short_id() {
+    local v=""
+    v=$(openssl rand -hex 4 2>/dev/null | tr -d ' \r\n')
+    if [ -z "$v" ]; then
+        v=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | awk -F- '{print $1}')
+    fi
+    echo "$v"
+}
+
+# 生成 Snell PSK（24 位字母数字）
+function rotate_gen_snell_psk() {
+    local v=""
+    v=$(openssl rand -base64 24 2>/dev/null | tr -dc 'a-zA-Z0-9' | head -c 24)
+    if [ -z "$v" ]; then
+        v=$(openssl rand -hex 12)
+    fi
+    echo "$v"
+}
+
+# 生成订阅随机安全路径 token（16 位十六进制）
+function rotate_gen_sub_token() {
+    local v=""
+    v=$(openssl rand -hex 8 2>/dev/null | tr -d ' \r\n')
+    if [ -z "$v" ]; then
+        v=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d '- \r\n' | cut -c1-16)
+    fi
+    echo "$v"
+}
+
+# 选择新的订阅端口，成功时写入全局变量 ROTATE_NEW_SUB_PORT
+# choice_kind: 7=全部更换（独立IP自动随机）/ 9=单独更换端口（允许手动输入或回车随机）
+# 返回 0=成功 / 1=用户取消 / 2=随机生成失败
+function rotate_select_new_sub_port() {
+    local choice_kind="$1"
+    local vps_mode="$2"
+    local cur_port="$3"
+    ROTATE_NEW_SUB_PORT=""
+    local input_nat="" input_port="" conflict="" cand="" s_try=0
+    if [ "$vps_mode" == "2" ]; then
+        while true; do
+            read -p "请输入新的 NAT 订阅端口 (1024-65535，直接回车取消): " input_nat || { echo ""; return 1; }
+            if [ -z "$input_nat" ]; then
+                return 1
+            fi
+            if [[ "$input_nat" =~ ^[0-9]{1,6}$ ]]; then
+                input_nat=$((10#$input_nat))
+                if [ "$input_nat" -ge 1024 ] && [ "$input_nat" -le 65535 ]; then
+                    if [ "$input_nat" == "$cur_port" ]; then
+                        echo -e "${YELLOW}新端口与当前订阅端口相同，请换一个。${NC}"
+                        continue
+                    fi
+                    conflict=$(port_conflict_check "sub" "$input_nat" || true)
+                    if [ -n "$conflict" ]; then
+                        echo -e "${RED}端口 ${input_nat} 已被 $(port_label_cn "$conflict") 占用，请换一个。${NC}"
+                        continue
+                    fi
+                    ROTATE_NEW_SUB_PORT="$input_nat"
+                    return 0
+                fi
+            fi
+            echo -e "${RED}端口无效，请输入 1024-65535 之间的数字。${NC}"
+        done
+    fi
+
+    if [ "$choice_kind" == "9" ]; then
+        read -p "请输入新的订阅端口 (1024-65535，直接回车自动随机): " input_port || { echo ""; return 1; }
+        while [ -n "$input_port" ]; do
+            if [[ "$input_port" =~ ^[0-9]{1,6}$ ]]; then
+                input_port=$((10#$input_port))
+                if [ "$input_port" -ge 1024 ] && [ "$input_port" -le 65535 ]; then
+                    if [ "$input_port" == "$cur_port" ]; then
+                        echo -e "${YELLOW}新端口与当前订阅端口相同，请换一个。${NC}"
+                    else
+                        conflict=$(port_conflict_check "sub" "$input_port" || true)
+                        if [ -n "$conflict" ]; then
+                            echo -e "${RED}端口 ${input_port} 已被 $(port_label_cn "$conflict") 占用，请换一个。${NC}"
+                        else
+                            ROTATE_NEW_SUB_PORT="$input_port"
+                            return 0
+                        fi
+                    fi
+                else
+                    echo -e "${RED}端口无效，请输入 1024-65535 之间的数字。${NC}"
+                fi
+            else
+                echo -e "${RED}端口无效，请输入 1024-65535 之间的数字。${NC}"
+            fi
+            read -p "请重新输入订阅端口 (直接回车自动随机): " input_port || { echo ""; return 1; }
+        done
+    fi
+
+    while [ $s_try -lt 80 ]; do
+        cand=$((RANDOM%10000+25000))
+        if [ "$cand" != "$cur_port" ]; then
+            conflict=$(port_conflict_check "sub" "$cand" || true)
+            if [ -z "$conflict" ]; then
+                ROTATE_NEW_SUB_PORT="$cand"
+                return 0
+            fi
+        fi
+        s_try=$((s_try+1))
+    done
+    return 2
+}
+
 function feature_rotate_credentials() {
-    clear
-    echo -e "${CYAN}==================================================================${NC}"
-    echo -e "${GREEN}   更换 UUID 与全部密码 / 密钥${NC}"
-    echo -e "${CYAN}==================================================================${NC}"
     if ! require_installed; then return; fi
-    load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
-
-    echo -e "将同时轮换以下凭证："
-    echo -e "  - UUID（VLESS / Trojan / TUIC / Juicity / Argo）"
-    echo -e "  - 通用密码（AnyTLS / Hysteria2 / TUIC / Naive / Juicity / Brook / Mieru / Sudoku）"
-    echo -e "  - Shadowsocks IPv6 密码、Snell PSK"
-    echo -e "  - Reality X25519 密钥对与 ShortID"
-    echo -e "  - 派生路径/用户名（Argo WS 路径、gRPC serviceName、Naive 用户名、Mieru 用户名）"
-    echo -e "${YELLOW}更换后所有客户端必须重新导入新订阅/节点。${NC}"
-    local confirm=""
-    read -p "确认更换全部凭证? 输入 y 确认，其他任意键取消: " confirm || { echo ""; return; }
-    case "$confirm" in
-        y|Y|yes|YES) ;;
-        *) echo -e "已取消。"; sleep 0.6; return ;;
-    esac
-
     local dir="/opt/suoha_quick"
-    if [ ! -x "$dir/sing-box" ]; then
-        echo -e "${RED}未找到 Sing-box 内核，无法生成 Reality 密钥。${NC}"
+    local choice="" confirm=""
+    while true; do
+        clear
+        echo -e "${CYAN}==================================================================${NC}"
+        echo -e "${GREEN}   更换 UUID / 密码 / 订阅路径端口${NC}"
+        echo -e "${CYAN}==================================================================${NC}"
+        load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
+
+        echo -e "当前订阅端口: ${GREEN}${sub_port}${NC} | 当前随机安全路径: ${GREEN}/${sub_token}${NC}"
+        echo -e "请选择要单独更换的凭证（也可一次全部更换）："
+        echo -e "  1. ${GREEN}UUID${NC}（VLESS / Trojan / TUIC / Juicity / Argo）"
+        echo -e "  2. ${GREEN}通用密码${NC}（AnyTLS / Hysteria2 / TUIC / Naive / Juicity / Brook / Mieru / Sudoku）"
+        echo -e "  3. ${GREEN}Shadowsocks IPv6 密码${NC}"
+        echo -e "  4. ${GREEN}Snell PSK${NC}"
+        echo -e "  5. ${GREEN}Reality X25519 密钥对与 ShortID${NC}"
+        echo -e "  6. ${GREEN}派生路径 / 用户名${NC}（Argo WS 路径、gRPC serviceName、Naive 用户名、Mieru 用户名）"
+        echo -e "  7. ${YELLOW}更换全部凭证${NC}（同时轮换以上 1-6 及 8-9 全部，含订阅端口与随机安全路径）"
+        echo -e "  8. ${GREEN}订阅随机安全路径${NC}（订阅 URL 的 /<token> 路径）"
+        echo -e "  9. ${GREEN}本机订阅端口${NC}（${sub_port}）"
+        echo -e "  0. ${YELLOW}返回主菜单${NC}"
+        echo -e "${CYAN}==================================================================${NC}"
+        read -p "请输入选项 [0-9]: " choice || { echo ""; return; }
+        case "$choice" in
+            0|"") return ;;
+            1|2|3|4|5|6|7|8|9) ;;
+            *) echo -e "${RED}无效选项，请重新输入。${NC}"; sleep 1; continue ;;
+        esac
+
+        local action_label="" action_detail=""
+        case "$choice" in
+            1) action_label="UUID"; action_detail="VLESS / Trojan / TUIC / Juicity / Argo" ;;
+            2) action_label="通用密码"; action_detail="AnyTLS / Hysteria2 / TUIC / Naive / Juicity / Brook / Mieru / Sudoku" ;;
+            3) action_label="Shadowsocks IPv6 密码"; action_detail="Shadowsocks IPv6" ;;
+            4) action_label="Snell PSK"; action_detail="Snell 双栈" ;;
+            5) action_label="Reality X25519 密钥对与 ShortID"; action_detail="VLESS Reality Vision / gRPC" ;;
+            6) action_label="派生路径 / 用户名"; action_detail="Argo WS 路径、gRPC serviceName、Naive 用户名、Mieru 用户名" ;;
+            7) action_label="全部（凭证 / 订阅路径 / 订阅端口）"; action_detail="UUID、通用密码、SS 密码、Snell PSK、Reality 密钥与 ShortID、派生路径 / 用户名、订阅随机安全路径、本机订阅端口" ;;
+            8) action_label="订阅随机安全路径"; action_detail="订阅 URL 路径 /<token>（旧订阅链接立即失效）" ;;
+            9) action_label="本机订阅端口"; action_detail="订阅 HTTP 服务端口（旧订阅链接中的端口将失效）" ;;
+        esac
+        echo ""
+        echo -e "即将更换：${GREEN}${action_label}${NC}"
+        echo -e "涉及范围：${action_detail}"
+        echo -e "${YELLOW}更换后相关客户端必须重新导入新订阅/节点。${NC}"
+        read -p "确认更换? 输入 y 确认，其他任意键取消: " confirm || { echo ""; return; }
+        case "$confirm" in
+            y|Y|yes|YES) ;;
+            *) echo -e "已取消。"; sleep 0.6; continue ;;
+        esac
+
+        local new_sub_port=""
+        if [ "$choice" == "7" ] || [ "$choice" == "9" ]; then
+            local sub_rc=0
+            rotate_select_new_sub_port "$choice" "$VPS_MODE" "$sub_port" || sub_rc=$?
+            if [ $sub_rc -eq 1 ]; then
+                echo -e "已取消。"
+                sleep 0.6
+                continue
+            fi
+            if [ $sub_rc -ne 0 ] || [ -z "$ROTATE_NEW_SUB_PORT" ]; then
+                echo -e "${RED}生成新的订阅端口失败，未做任何修改。${NC}"
+                pause_any_key
+                continue
+            fi
+            new_sub_port="$ROTATE_NEW_SUB_PORT"
+        fi
+
+        local new_uuid="" new_short_id="" new_priv="" new_pub="" new_keys="" new_sub_token=""
+        local changed_uuid=0 changed_password=0 changed_ss=0 changed_snell=0 changed_reality=0 changed_paths=0 changed_sub_token=0 changed_sub_port=0
+
+        # 先生成并校验所有新值，失败时不写入任何配置
+        if [ "$choice" == "1" ] || [ "$choice" == "7" ]; then
+            new_uuid=$(rotate_gen_uuid)
+            if [ -z "$new_uuid" ]; then
+                echo -e "${RED}生成 UUID 失败，未做任何修改。${NC}"
+                pause_any_key
+                continue
+            fi
+        fi
+
+        if [ "$choice" == "5" ] || [ "$choice" == "7" ]; then
+            if [ ! -x "$dir/sing-box" ]; then
+                echo -e "${RED}未找到 Sing-box 内核，无法生成 Reality 密钥，未做任何修改。${NC}"
+                pause_any_key
+                continue
+            fi
+            new_keys=$("$dir/sing-box" generate reality-keypair 2>/dev/null)
+            new_priv=$(echo "$new_keys" | awk '/PrivateKey:/ {print $2}')
+            new_pub=$(echo "$new_keys" | awk '/PublicKey:/ {print $2}')
+            if [ -z "$new_priv" ] || [ -z "$new_pub" ]; then
+                echo -e "${RED}生成 Reality 密钥失败，未做任何修改。${NC}"
+                pause_any_key
+                continue
+            fi
+        fi
+
+        if [ "$choice" == "8" ] || [ "$choice" == "7" ]; then
+            new_sub_token=$(rotate_gen_sub_token)
+            if [ -z "$new_sub_token" ] || [ "$new_sub_token" == "$sub_token" ]; then
+                echo -e "${RED}生成新的订阅随机路径失败，未做任何修改。${NC}"
+                pause_any_key
+                continue
+            fi
+        fi
+
+        # 写入内存变量与持久化文件
+        if [ -n "$new_uuid" ]; then
+            uuid="$new_uuid"
+            changed_uuid=1
+        fi
+
+        if [ -n "$new_priv" ] && [ -n "$new_pub" ]; then
+            reality_priv="$new_priv"
+            reality_pub="$new_pub"
+            reality_sid=$(openssl rand -hex 8)
+            changed_reality=1
+        fi
+
+        if [ "$choice" == "2" ] || [ "$choice" == "7" ]; then
+            password_all=$(openssl rand -hex 12)
+            changed_password=1
+        fi
+
+        if [ "$choice" == "3" ] || [ "$choice" == "7" ]; then
+            ss_password=$(openssl rand -hex 12)
+            ss_method="aes-128-gcm"
+            changed_ss=1
+        fi
+
+        if [ "$choice" == "4" ] || [ "$choice" == "7" ]; then
+            snell_psk=$(rotate_gen_snell_psk)
+            changed_snell=1
+        fi
+
+        if [ "$choice" == "6" ] || [ "$choice" == "7" ]; then
+            if [ "$choice" == "7" ] && [ -n "$new_uuid" ]; then
+                new_short_id=$(echo "$new_uuid" | awk -F- '{print $1}')
+            fi
+            if [ -z "$new_short_id" ]; then
+                new_short_id=$(rotate_gen_short_id)
+            fi
+            urlpath_vless="vl-${new_short_id}"
+            urlpath_trojan="tr-${new_short_id}"
+            grpc_service="gr-${new_short_id}"
+            naive_user="user_${new_short_id}"
+            mieru_user="mieru_${new_short_id}"
+            changed_paths=1
+        fi
+
+        if [ -n "$new_sub_token" ]; then
+            sub_token="$new_sub_token"
+            echo "$sub_token" > /etc/suoha_sub_token
+            changed_sub_token=1
+        fi
+
+        if [ -n "$new_sub_port" ]; then
+            if [ "$VPS_MODE" == "2" ]; then
+                NAT_SUB_PORT="$new_sub_port"
+            else
+                echo "$new_sub_port" > /etc/suoha_sub_port
+                NAT_SUB_PORT=""
+            fi
+            sub_port="$new_sub_port"
+            open_firewall_port "$new_sub_port"
+            changed_sub_port=1
+        fi
+
+        echo -e "\n${YELLOW}正在写入新凭证、重启服务并重建节点文件...${NC}"
+        apply_changes_and_restart
+
+        echo -e "${GREEN}凭证更换完成：${action_label}${NC}"
+        if [ $changed_uuid -eq 1 ]; then
+            echo -e "  新 UUID        : ${uuid}"
+        fi
+        if [ $changed_password -eq 1 ]; then
+            echo -e "  新通用密码     : ${password_all}"
+        fi
+        if [ $changed_ss -eq 1 ]; then
+            echo -e "  新 SS 密码     : ${ss_password}"
+        fi
+        if [ $changed_snell -eq 1 ]; then
+            echo -e "  新 Snell PSK   : ${snell_psk}"
+        fi
+        if [ $changed_reality -eq 1 ]; then
+            echo -e "  新 Reality 公钥: ${reality_pub}"
+            echo -e "  ShortID        : ${reality_sid}"
+        fi
+        if [ $changed_paths -eq 1 ]; then
+            echo -e "  Argo WS 路径   : /${urlpath_vless} (VLESS) | /${urlpath_trojan} (Trojan)"
+            echo -e "  gRPC service   : ${grpc_service}"
+            echo -e "  Naive 用户名   : ${naive_user}"
+            echo -e "  Mieru 用户名   : ${mieru_user}"
+        fi
+        if [ $changed_sub_port -eq 1 ]; then
+            echo -e "  新订阅端口     : ${sub_port}"
+        fi
+        if [ $changed_sub_token -eq 1 ]; then
+            echo -e "  新随机安全路径 : /${sub_token}"
+        fi
+        echo -e "  新订阅与节点文件已生成，请重新导入订阅（主菜单 2 查看最新链接）。"
         pause_any_key
-        return
-    fi
-
-    local new_uuid=""
-    new_uuid=$(cat /proc/sys/kernel/random/uuid 2>/dev/null | tr -d ' \r\n')
-    if [ -z "$new_uuid" ]; then
-        new_uuid=$(openssl rand -hex 16 | sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/')
-    fi
-    local new_short_id=""
-    new_short_id=$(echo "$new_uuid" | awk -F- '{print $1}')
-
-    local reality_keys=""
-    reality_keys=$("$dir/sing-box" generate reality-keypair 2>/dev/null)
-    local new_priv=""
-    local new_pub=""
-    new_priv=$(echo "$reality_keys" | awk '/PrivateKey:/ {print $2}')
-    new_pub=$(echo "$reality_keys" | awk '/PublicKey:/ {print $2}')
-    if [ -z "$new_priv" ] || [ -z "$new_pub" ]; then
-        echo -e "${RED}生成 Reality 密钥失败，已中止。${NC}"
-        pause_any_key
-        return
-    fi
-
-    uuid="$new_uuid"
-    urlpath_vless="vl-${new_short_id}"
-    urlpath_trojan="tr-${new_short_id}"
-    grpc_service="gr-${new_short_id}"
-    naive_user="user_${new_short_id}"
-    mieru_user="mieru_${new_short_id}"
-
-    password_all=$(openssl rand -hex 12)
-    ss_password=$(openssl rand -hex 12)
-    ss_method="aes-128-gcm"
-    snell_psk=$(openssl rand -base64 24 2>/dev/null | tr -dc 'a-zA-Z0-9' | head -c 24)
-    if [ -z "$snell_psk" ]; then
-        snell_psk=$(openssl rand -hex 12)
-    fi
-    reality_priv="$new_priv"
-    reality_pub="$new_pub"
-    reality_sid=$(openssl rand -hex 8)
-
-    echo -e "\n${YELLOW}正在写入新凭证、重启服务并重建节点文件...${NC}"
-    apply_changes_and_restart
-
-    echo -e "${GREEN}UUID、各类密码、Reality 密钥与派生路径已全部更换完成！${NC}"
-    echo -e "  新 UUID : ${uuid}"
-    echo -e "  新订阅与节点文件已生成，请重新导入订阅（主菜单 2 查看）。"
-    pause_any_key
+    done
 }
 
 # ==================== 10. BBR 加速 ====================
@@ -2882,7 +3217,7 @@ function feature_update_kernels() {
     echo ""
 
     if [ -z "$ok_list" ]; then
-        echo -e "${RED}没有成功更新任何内核（可能是网络无法访问 GitHub 或下载校验失败）。${NC}"
+        echo -e "${RED}没有成功更新任何内核（已尝试直连及公用 GitHub 代理，可能是代理均不可用或下载校验失败）。${NC}"
         if [ -n "$fail_list" ]; then
             echo -e "${YELLOW}失败项:${fail_list}${NC}"
         fi
@@ -3475,7 +3810,7 @@ function quicktunnel_all_in_one() {
     [ -f /opt/suoha_quick/sudoku ] && chmod +x /opt/suoha_quick/sudoku
 
     if [ ! -x /opt/suoha_quick/sing-box ] || [ ! -x /opt/suoha_quick/cloudflared-linux ]; then
-        echo -e "\n${RED}核心文件下载失败，请检查服务器网络连接（GitHub 访问是否正常）！${NC}"
+        echo -e "\n${RED}核心文件下载失败，请检查服务器网络连接（已尝试直连及公用 GitHub 代理）！${NC}"
         pause_any_key
         return
     fi
@@ -4293,7 +4628,7 @@ function main_menu() {
         echo -e "  3. ${GREEN}重启全部代理服务${NC}"
         echo -e "  4. ${GREEN}更换全部代理端口${NC}"
         echo -e "  5. ${GREEN}修改单个协议端口${NC}"
-        echo -e "  6. ${GREEN}更换UUID与密码${NC}"
+        echo -e "  6. ${GREEN}更换UUID/密码/订阅路径端口${NC}"
         echo -e "  7. ${GREEN}更新内核${NC}"
         echo -e "  8. ${GREEN}协议管理(删除/恢复某个协议)${NC}"
         echo -e "  9. ${GREEN}查看运行日志${NC}"

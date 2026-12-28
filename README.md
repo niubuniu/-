@@ -3,7 +3,7 @@
 登录 VPS 终端（支持 root 用户），执行以下命令即可启动交互菜单：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone/refs/heads/main/sh.sh)
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone/refs/heads/main/sh.sh)"
 ```
 
 ## 主菜单与管理功能
@@ -13,10 +13,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone/refs/heads
 | `1` | 安装/重装 | 选择独立 IP / NAT 模式、Argo 临时/固定隧道、本地入口端口、IP 类型与节点前缀，自动下载并启动全部组件 |
 | `2` | 查看节点及订阅 | 输出 `/opt/suoha_quick/v2ray.txt`（含节点状态、通用链接、订阅地址与排障提示） |
 | `3` | 重启全部代理服务 | 按 `/opt/suoha_quick/restart.env` 白名单参数重新拉起全部已启用服务 |
-| `4` | 更换全部代理端口 | 重新分配直连端口段、Argo 本地入口组与订阅端口，自动避开 NAT 订阅端口并放行防火墙 |
-| `5` | 修改单个协议端口 | 支持 12 个协议 + Argo 入口组 + 订阅服务端口，自动校验范围与端口冲突 |
-| `6` | 更换UUID与密码 | 同时轮换 UUID、通用密码、SS 密码、Snell PSK、Reality 密钥/ShortID 及派生路径/用户名 |
-| `7` | 更新内核 | 全部或单独更新 sing-box / cloudflared / Snell / Juicity / Brook / Mita / Sudoku，临时下载校验、保留 `.bak` 后原子替换并重启 |
+| `4` | 更换全部代理端口 | 重新分配直连端口段与 Argo 本地入口组，自动避开现有订阅端口并放行防火墙（订阅端口与随机路径请在菜单 `6` 更换） |
+| `5` | 修改单个协议端口 | 支持 12 个协议 + Argo 入口组，自动校验范围与端口冲突（订阅服务端口请在菜单 `6` 更换） |
+| `6` | 更换UUID/密码/订阅路径端口 | 二级菜单可按序号单独或全部轮换：UUID、通用密码、Shadowsocks IPv6 密码、Snell PSK、Reality 密钥/ShortID、派生路径/用户名、订阅随机安全路径、本机订阅端口（`7` 为全部轮换） |
+| `7` | 更新内核 | 全部或单独更新 sing-box / cloudflared / Snell / Juicity / Brook / Mita / Sudoku，临时下载校验、保留 `.bak` 后原子替换并重启；GitHub 资源直连失败时自动切换公用 GitHub 代理重试 |
 | `8` | 协议管理(删除/恢复某个协议) | 停用 / 恢复指定协议，自动同步 sing-box 入站、独立服务、节点链接、订阅与重启项；状态持久化到 `DISABLED_PROTOCOLS` |
 | `9` | 查看运行日志 | 查看各服务日志、日志汇总、服务进程与端口监听状态、订阅文件状态 |
 | `10` | BBR加速(开启/关闭/查看) | 开启（BBR + fq + 4K 调优）、关闭（切回 `cubic + fq_codel` 并更新持久化文件）、查看当前 sysctl 状态 |
@@ -25,6 +25,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone/refs/heads
 
 > **说明**：
 > * 所有管理操作在应用配置后统一执行「渲染配置 → 写入 `restart.env` → 重启服务 → 刷新状态 → 重生成节点与订阅」。
+> * 安装与更新内核时，从 GitHub 下载的 release 二进制及 API 查询均优先直连；直连失败会自动依次尝试多个公用 GitHub 代理，并校验文件类型/完整性（ELF、tar.gz、zip、deb、JSON），避免把代理错误页当成有效文件。
 > * 固定隧道修改 Argo 本地入口端口后，如 Cloudflare 控制台 Public Hostname 显式填写了回源端口，请同步为新端口。
 > * 临时隧道（Quick Tunnel）执行「重启服务」后会重新分配 `trycloudflare.com` 域名，原节点域名不会自动刷新；如 Argo 节点不通，请重新执行菜单 `1`「安装/重装」。
 
