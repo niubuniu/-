@@ -10,13 +10,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/s
 
 | 菜单 | 功能 | 说明 |
 | --- | --- | --- |
-| `1` | 安装/重装 | 选择独立 IP / NAT 模式、Argo 临时/固定隧道、本地入口端口、IP 类型与节点前缀，自动下载并启动全部组件 |
+| `1` | 安装/重装 | 选择独立 IP / NAT 模式、Argo 临时/固定隧道、本地入口端口、IP 类型与节点前缀，自动下载并启动全部组件；安装前会检查 VPS 已有服务占用的 TCP/UDP 端口并自动避让，避免冲突 |
 | `2` | 查看节点及订阅 | 输出 `/opt/suoha_quick/v2ray.txt`（含节点状态、通用链接、订阅地址与排障提示） |
 | `3` | 重启全部代理服务 | 按 `/opt/suoha_quick/restart.env` 白名单参数重新拉起全部已启用服务 |
 | `4` | 更换全部代理端口 | 重新分配直连端口段与 Argo 本地入口组，自动避开现有订阅端口并放行防火墙（订阅端口与随机路径请在菜单 `6` 更换） |
 | `5` | 修改单个协议端口 | 支持 12 个协议 + Argo 入口组，自动校验范围与端口冲突（订阅服务端口请在菜单 `6` 更换） |
 | `6` | 更换UUID/密码/订阅路径端口 | 二级菜单可按序号单独或全部轮换：UUID、通用密码、Shadowsocks IPv6 密码、Snell PSK、Reality 密钥/ShortID、派生路径/用户名、订阅随机安全路径（`7`）、本机订阅端口（`8`），`9` 为全部轮换 |
-| `7` | 更新内核 | 全部或单独更新 sing-box / cloudflared / Snell / Juicity / Brook / Mita / Sudoku，临时下载校验、保留 `.bak` 后原子替换并重启；GitHub 资源直连失败时自动切换公用 GitHub 代理重试 |
+| `7` | 更新内核 | 全部或单独更新 sing-box / cloudflared / Snell / Juicity / Brook / Mita / Sudoku，临时下载校验、保留 `.bak` 后原子替换并重启；GitHub 资源直连失败时自动切换公用 GitHub 代理重试，失败会显示 curl 退出码、HTTP 状态与原因，大文件中途断开可自动断点续传 |
 | `8` | 协议管理(删除/恢复某个协议) | 停用 / 恢复指定协议，自动同步 sing-box 入站、独立服务、节点链接、订阅与重启项；状态持久化到 `DISABLED_PROTOCOLS` |
 | `9` | 查看运行日志 | 查看各服务日志、日志汇总、服务进程与端口监听状态、订阅文件状态 |
 | `10` | BBR加速(开启/关闭/查看) | 开启（BBR + fq + 4K 调优）、关闭（切回 `cubic + fq_codel` 并更新持久化文件）、查看当前 sysctl 状态 |
@@ -25,7 +25,8 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/s
 
 > **说明**：
 > * 所有管理操作在应用配置后统一执行「渲染配置 → 写入 `restart.env` → 重启服务 → 刷新状态 → 重生成节点与订阅」。
-> * 安装与更新内核时，从 GitHub 下载的 release 二进制及 API 查询均优先直连；直连失败会自动依次尝试多个公用 GitHub 代理，并校验文件类型/完整性（ELF、tar.gz、zip、deb、JSON），避免把代理错误页当成有效文件。
+> * 安装前端口预检：先识别并排除本脚本自身旧部署进程，再检查 `ss`（缺失时回退 `/proc/net`）中其他服务占用的 TCP/UDP 监听端口；NAT 订阅端口与 Argo 本地入口组冲突时会拒绝并提示更换，直连端口段（12 个连续端口）与订阅端口会自动避开已占用端口，预检失败会在停止旧服务前中止。
+> * 安装与更新内核时，从 GitHub 下载的 release 二进制及 API 查询均优先直连；直连失败会自动依次尝试多个公用 GitHub 代理，并校验文件类型/完整性（ELF、tar.gz、zip、deb、JSON），HTML 错误页仅匹配文件开头（去除 BOM 与前导空白后），避免误判内嵌 HTML 的大型二进制。`cloudflared` 在 GitHub 直连与全部代理失败后，还会依次尝试 Cloudflare 官方软件源（`pkg.cloudflare.com` `.deb`，SHA256 校验并提取静态 ELF）和 SourceForge 镜像；失败时输出具体原因。
 > * 固定隧道修改 Argo 本地入口端口后，如 Cloudflare 控制台 Public Hostname 显式填写了回源端口，请同步为新端口。
 > * 临时隧道（Quick Tunnel）执行「重启服务」后会重新分配 `trycloudflare.com` 域名，原节点域名不会自动刷新；如 Argo 节点不通，请重新执行菜单 `1`「安装/重装」。
 
