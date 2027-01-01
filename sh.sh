@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010023"
+SCRIPT_VERSION="202701010025"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -69,14 +69,15 @@ function ui_rule() {
 local color="${1:-$CYAN}"
 local width="${2:-64}"
 local left="${3:-}"
-local inner=$((width - ${#left}))
+local right="${4:-}"
+local inner=$((width - ${#left} - ${#right}))
 if [ "$inner" -lt 1 ]; then
 inner=1
 fi
 local line=""
 printf -v line '%*s' "$inner" ''
 line="${line// /─}"
-echo -e "  ${color}${left}${line}${NC}"
+echo -e "  ${color}${left}${line}${right}${NC}"
 }
 function ui_section() {
 local title="$1"
@@ -5557,10 +5558,9 @@ installed_text="已安装"
 installed_clr="$GREEN"
 fi
 echo ""
-ui_rule "$CYAN" 64 "╭"
-echo -e "  ${CYAN}│${NC}  ${BOLD}${WHITE}梭哈全协议部署管理脚本${NC}  ${DIM}Suoha Proxy Suite${NC}"
-echo -e "  ${CYAN}│${NC}  ${CYAN}${BOLD}代理全协议部署管理脚本${NC}"
-ui_rule "$CYAN" 64 "╰"
+ui_rule "$CYAN" 64 "╭" "╮"
+echo -e "  ${CYAN}│${NC}                    ${CYAN}${BOLD}代理全协议部署管理脚本${NC}                    ${CYAN}│${NC}"
+ui_rule "$CYAN" 64 "╰" "╯"
 echo -e "   ${DIM}当前版本${NC} ${YELLOW}${SCRIPT_VERSION}${NC}    ${DIM}状态${NC} ${installed_clr}● ${installed_text}${NC}    ${DIM}开机自启${NC} ${auto_clr}● ${auto_text}${NC}"
 echo ""
 ui_rule "$CYAN" 64
