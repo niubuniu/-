@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010003"
+SCRIPT_VERSION="202701010004"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -4435,6 +4435,10 @@ ui_title "一键全协议梭哈部署启动中 (14协议全栈 + 0-RTT + ECH + 4
 echo -e "  ${DIM}Sing-box主力 + 单Argo双路径 + Snell双栈 + SS-IPv6${NC}"
 ui_rule "$CYAN" 64
 echo ""
+local server_ip=""
+local server_ipv6=""
+local ips=4
+local opt_domains=("cf.090227.xyz" "cloudflare.182682.xyz" "saas.sin.fan" "cf.877774.xyz" "skk.moe")
 collect_occupied_other_ports
 select_vps_mode
 echo -e "${YELLOW}请选择 Argo 隧道模式：${NC}"
@@ -4540,6 +4544,46 @@ continue
 fi
 argo_prompt_done=1
 done
+echo ""
+echo -e "${YELLOW}正在探测服务器双栈公网 IP...${NC}"
+server_ip=$(get_server_ip)
+server_ipv6=$(get_server_ipv6)
+ips=4
+if [ -z "$server_ip" ] && [ -n "$server_ipv6" ]; then
+ips=6
+fi
+if [ "$VPS_MODE" == "2" ]; then
+ip_choice=2
+echo -e "${YELLOW}NAT VPS 模式：直连节点将只使用 IPv6 (${server_ipv6:-未检测到})，TCP/UDP 直连协议不占用 IPv4 端口${NC}"
+else
+echo -e "${YELLOW}请选择客户端节点和订阅链接中使用的服务器 IP 类型：${NC}"
+echo -e "  1. ${GREEN}IPv4 优先${NC} (${server_ip:-未检测到})"
+echo -e "  2. ${GREEN}IPv6 优先${NC} (${server_ipv6:-未检测到})"
+if [ -n "$server_ip" ] && [ -n "$server_ipv6" ]; then
+echo -e "  3. ${GREEN}双栈 v4+v6${NC} (同时生成 IPv4 与 IPv6 两套直连节点: ${server_ip} + ${server_ipv6})"
+echo -e "  4. ${GREEN}优选域名${NC} (自建域名在本地可能被污染时使用，Argo 节点 Host/SNI 改走 ${opt_domains[0]})"
+read -p "请输入选项 [1-4，默认 2]: " ip_choice || { echo ""; return; }
+ip_choice=${ip_choice:-2}
+case "$ip_choice" in
+1|2|3|4) ;;
+*) echo -e "${RED}无效选项，按 IPv6 优先继续。${NC}"; ip_choice=2 ;;
+esac
+else
+echo -e "  3. ${GREEN}优选域名${NC} (自建域名在本地可能被污染时使用，Argo 节点 Host/SNI 改走 ${opt_domains[0]})"
+read -p "请输入选项 [1-3，默认 2]: " ip_choice || { echo ""; return; }
+ip_choice=${ip_choice:-2}
+case "$ip_choice" in
+1|2|3) ;;
+*) echo -e "${RED}无效选项，按 IPv6 优先继续。${NC}"; ip_choice=2 ;;
+esac
+if [ "$ip_choice" == "3" ]; then
+ip_choice=4
+fi
+fi
+fi
+echo -e "\n${YELLOW}=== 自定义节点命名 ===${NC}"
+echo -e "${GREEN}留空则自动使用机房归属 (ISP-City-CC) 作为节点前缀${NC}"
+read -p "请输入自定义节点名称前缀 (留空 = 自动获取): " custom_tag || { echo ""; return; }
 collect_occupied_other_ports
 show_progress 1 "正在检查端口占用并预分配安装端口..."
 local preflight_base=""
@@ -4612,9 +4656,7 @@ pause_any_key
 return
 fi
 show_progress 49 "正在探测服务器双栈公网 IP..."
-local server_ip
 server_ip=$(get_server_ip)
-local server_ipv6
 server_ipv6=$(get_server_ipv6)
 show_progress 52 "正在自签 www.bing.com TLS 证书与 Reality X25519 密钥..."
 cat > /opt/suoha_quick/cert/openssl.cnf <<EOF
@@ -4815,12 +4857,10 @@ local naive_status="已启用 (端口:${port_naive})"
 if [ $naive_supported -eq 0 ]; then
 naive_status="当前 Sing-box 内核不支持 naive 入站，已自动跳过"
 fi
-local ips=4
+ips=4
 if [ -z "$server_ip" ] && [ -n "$server_ipv6" ]; then
 ips=6
 fi
-local opt_domains=("cf.090227.xyz" "cloudflare.182682.xyz" "saas.sin.fan" "cf.877774.xyz" "skk.moe")
-local opt_labels=("优选cf.090227" "优选182682" "优选saas.sin.fan" "优选877774" "优选skk.moe")
 local argo_domain=""
 local tunnel_ok=0
 if [ "$tunnel_mode" == "2" ]; then
@@ -5005,42 +5045,6 @@ fi
 echo ""
 echo ""
 ui_rule "$CYAN" 64
-if [ "$VPS_MODE" == "2" ]; then
-ip_choice=2
-echo -e "${YELLOW}NAT VPS 模式：直连节点将只使用 IPv6 (${server_ipv6:-未检测到})，TCP/UDP 直连协议不占用 IPv4 端口${NC}"
-else
-echo -e "${YELLOW}请选择客户端节点和订阅链接中使用的服务器 IP 类型：${NC}"
-echo -e "  1. ${GREEN}IPv4 优先${NC} (${server_ip:-未检测到})"
-echo -e "  2. ${GREEN}IPv6 优先${NC} (${server_ipv6:-未检测到})"
-if [ -n "$server_ip" ] && [ -n "$server_ipv6" ]; then
-echo -e "  3. ${GREEN}双栈 v4+v6${NC} (同时生成 IPv4 与 IPv6 两套直连节点: ${server_ip} + ${server_ipv6})"
-echo -e "  4. ${GREEN}优选域名${NC} (自建域名在本地可能被污染时使用，Argo 节点 Host/SNI 改走 ${opt_domains[0]})"
-read -p "请输入选项 [1-4，默认 1]: " ip_choice || { echo ""; return; }
-ip_choice=${ip_choice:-1}
-case "$ip_choice" in
-1|2|3|4) ;;
-*) echo -e "${RED}无效选项，按 IPv4 优先继续。${NC}"; ip_choice=1 ;;
-esac
-else
-echo -e "  3. ${GREEN}优选域名${NC} (自建域名在本地可能被污染时使用，Argo 节点 Host/SNI 改走 ${opt_domains[0]})"
-read -p "请输入选项 [1-3，默认 1]: " ip_choice || { echo ""; return; }
-ip_choice=${ip_choice:-1}
-case "$ip_choice" in
-1|2|3) ;;
-*) echo -e "${RED}无效选项，按 IPv4 优先继续。${NC}"; ip_choice=1 ;;
-esac
-if [ "$ip_choice" == "3" ]; then
-ip_choice=4
-fi
-fi
-fi
-local use_opt_domain=0
-if [ "$ip_choice" == "4" ]; then
-use_opt_domain=1
-fi
-echo -e "\n${YELLOW}=== 自定义节点命名 ===${NC}"
-echo -e "${GREEN}留空则自动使用机房归属 (ISP-City-CC) 作为节点前缀${NC}"
-read -p "请输入自定义节点名称前缀 (留空 = 自动获取): " custom_tag || { echo ""; return; }
 local node_tag=""
 local node_tag_source=""
 if [ -n "$custom_tag" ]; then
