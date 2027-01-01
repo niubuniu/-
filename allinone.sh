@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010026"
+SCRIPT_VERSION="202701010027"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/allinone.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -862,7 +862,7 @@ fi
 sleep 0.5
 show_progress 90 "正在删除配置文件、内核调优与证书目录..."
 rm -rf /opt/allinone /opt/allinone_quick /etc/allinone_base_port /etc/allinone_sub_port /etc/allinone_sub_token \
-        /var/www/allinone_sub /usr/bin/allinone /usr/local/bin/allinone /etc/sysctl.d/99-allinone-4k.conf /etc/mita /var/run/mita /var/cache/mita \
+        /var/www/allinone_sub /usr/bin/allinone /usr/local/bin/allinone /usr/local/bin/aio /etc/sysctl.d/99-allinone-4k.conf /etc/mita /var/run/mita /var/cache/mita \
         /etc/cloudflared
 rm -f /etc/systemd/system/cloudflared.service /etc/systemd/system/cloudflared-linux.service /etc/systemd/system/allinone-proxy.service /etc/init.d/allinone-proxy /usr/local/bin/cloudflared
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
@@ -2790,8 +2790,9 @@ clash://install-config?url=${clash_online_url}
 ${clash_online_url}
 ${sub_v6_note}
 
-快捷查看节点: bash $(readlink -f "$0" 2>/dev/null || echo "$0") nodes
-快捷卸载命令: bash $(readlink -f "$0" 2>/dev/null || echo "$0") uninstall
+快捷启动命令: aio
+快捷查看节点: aio nodes
+快捷卸载命令: aio uninstall
 =====================================================================
 EOF
 write_restart_env
@@ -3295,6 +3296,58 @@ return 0
 fi
 done
 return 1
+}
+function feature_change_node_tag() {
+clear
+ui_rule "$CYAN" 64
+ui_title "修改节点前缀"
+ui_rule "$CYAN" 64
+if ! require_installed; then return; fi
+load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
+local cur_display=""
+cur_display=$(printf '%s' "$node_tag" | sed -e 's/%20/ /g' -e 's/%2C/,/g')
+echo -e "当前节点前缀 : ${GREEN}${cur_display}${NC} (${node_tag_source:-未知})"
+echo -e "${YELLOW}仅影响节点名称与订阅中的节点显示，不会重启代理服务；修改后需要重新导入订阅（主菜单 2 查看最新链接）。${NC}"
+echo -e "${GREEN}输入 auto 可恢复自动获取机房归属 (ISP-City-CC) 作为前缀${NC}"
+local new_tag_input=""
+read -r -p "请输入新的节点前缀（输入 auto 自动获取，留空/0 取消）: " new_tag_input || { echo ""; return; }
+new_tag_input=$(printf '%s' "$new_tag_input" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+if [ -z "$new_tag_input" ] || [ "$new_tag_input" == "0" ]; then
+echo -e "已取消。"
+sleep 0.5
+return
+fi
+case "$new_tag_input" in
+*'#'*|*'?'*|*'&'*|*'/'*|*'%'*|*'"'*|*"'"*|*$'\t'*)
+echo -e "${RED}前缀不能包含 # ? & / % 引号或制表符，请重新修改。${NC}"
+pause_any_key
+return
+;;
+esac
+local new_tag_lower=""
+new_tag_lower=$(printf '%s' "$new_tag_input" | tr 'A-Z' 'a-z')
+if [ "$new_tag_lower" == "auto" ]; then
+local isp=""
+isp=$(curl -${ips} -s --connect-timeout 3 https://speed.cloudflare.com/meta 2>/dev/null | awk -F\" '{print $26"-"$18"-"$30}' | sed -e 's/ /_/g')
+node_tag=$(echo "$isp" | sed -e 's/_/%20/g' -e 's/,/%2C/g')
+if [[ -z "$node_tag" || "$node_tag" == "--" || "$node_tag" == "-" ]]; then
+node_tag="Allinone_Node"
+node_tag_source="自动获取失败，使用默认前缀"
+else
+node_tag_source="自动获取机房归属"
+fi
+else
+node_tag=$(printf '%s' "$new_tag_input" | sed -e 's/ /%20/g' -e 's/,/%2C/g')
+node_tag_source="手动输入"
+fi
+collect_runtime_status
+render_nodes_and_outputs
+local show_tag=""
+show_tag=$(printf '%s' "$node_tag" | sed -e 's/%20/ /g' -e 's/%2C/,/g')
+echo ""
+echo -e "${GREEN}节点前缀已更新为: ${BOLD}${show_tag}${NC}${GREEN} (${node_tag_source})${NC}"
+echo -e "${GREEN}节点列表与订阅文件已重新生成，未重启代理服务；请导入最新订阅或查看主菜单 2。${NC}"
+pause_any_key
 }
 function feature_change_all_ports() {
 clear
@@ -3809,6 +3862,46 @@ echo -e "  新订阅与节点文件已生成，请重新导入订阅（主菜单
 pause_any_key
 done
 }
+function ensure_aio_shortcut() {
+local aio_path="/usr/local/bin/aio"
+local install_path="/usr/local/bin/allinone"
+local src="${BASH_SOURCE[0]}"
+local real=""
+if [ -n "$src" ] && [[ "$src" != /dev/fd/* && "$src" != /proc/* ]] && [ -f "$src" ]; then
+real=$(readlink -f "$src" 2>/dev/null || true)
+[ -z "$real" ] && real="$src"
+if [ "$real" == "$aio_path" ]; then
+return 0
+fi
+mkdir -p /usr/local/bin 2>/dev/null || true
+chmod +x "$real" 2>/dev/null || true
+if ln -sf "$real" "$aio_path" 2>/dev/null; then
+return 0
+fi
+return 1
+fi
+if [ -x "$install_path" ]; then
+mkdir -p /usr/local/bin 2>/dev/null || true
+if ln -sf "$install_path" "$aio_path" 2>/dev/null; then
+return 0
+fi
+fi
+local tmp_file=""
+tmp_file=$(mktemp 2>/dev/null) || tmp_file="/tmp/allinone_aio.$$.sh"
+if github_download_with_fallback "$SCRIPT_UPDATE_URL" "$tmp_file" nonempty 10 60; then
+if head -n 1 "$tmp_file" 2>/dev/null | grep -q '^#!' && bash -n "$tmp_file" 2>/dev/null; then
+mkdir -p /usr/local/bin 2>/dev/null || true
+if cp -f "$tmp_file" "${install_path}.new.$$" 2>/dev/null && chmod +x "${install_path}.new.$$" 2>/dev/null && mv -f "${install_path}.new.$$" "$install_path" 2>/dev/null; then
+rm -f "$tmp_file"
+ln -sf "$install_path" "$aio_path" 2>/dev/null || true
+return 0
+fi
+rm -f "${install_path}.new.$$"
+fi
+fi
+rm -f "$tmp_file"
+return 1
+}
 function get_script_update_target() {
 local src="${BASH_SOURCE[0]}"
 if [ -n "$src" ] && [[ "$src" != /dev/fd/* && "$src" != /proc/* ]] && [ -f "$src" ]; then
@@ -3917,11 +4010,12 @@ pause_any_key
 return 1
 fi
 rm -f "$tmp_file"
-if [ "$target" == "/usr/local/bin/allinone" ]; then
-echo -e "${GREEN}脚本已更新并保存到 /usr/local/bin/allinone（后续可直接运行 allinone）${NC}"
+if [ "$target" == "/usr/local/bin/allinone" ] || [ "$target" == "/usr/local/bin/aio" ]; then
+echo -e "${GREEN}脚本已更新并保存到 ${target}（后续可直接运行 aio）${NC}"
 else
 echo -e "${GREEN}脚本已更新: ${target}${NC}"
 fi
+ensure_aio_shortcut >/dev/null 2>&1 || true
 if [ "$had_old" -eq 1 ]; then
 echo -e "${CYAN}旧版本备份: ${target}.bak${NC}"
 fi
@@ -5197,6 +5291,9 @@ else
 node_tag_source="自动获取机房归属"
 fi
 fi
+if ! ensure_aio_shortcut; then
+echo -e "${YELLOW}提示：未能自动创建快速启动命令 aio（不影响代理服务），可稍后执行菜单 12 更新脚本重试。${NC}"
+fi
 render_nodes_and_outputs
 setup_boot_autostart || true
 show_progress 100 "全部协议部署完成！"
@@ -5575,22 +5672,23 @@ ui_item "5" "修改单个协议端口" "单独调整指定协议端口"
 ui_item "6" "更换UUID/密码/订阅路径端口" "轮换凭据、路径与订阅设置"
 ui_item "7" "更新内核" "更新各协议服务端程序"
 ui_item "8" "协议管理(删除/恢复某个协议)" "按需停用或恢复单个协议"
+ui_item "9" "修改节点前缀" "自定义或自动获取节点名称前缀"
 echo ""
 ui_section "运维与更新"
-ui_item "9" "查看运行日志" "日志、进程、端口与自启状态"
-ui_item "10" "BBR加速(开启/关闭/查看)" "TCP 拥塞控制与内核调优"
+ui_item "10" "查看运行日志" "日志、进程、端口与自启状态"
+ui_item "11" "BBR加速(开启/关闭/查看)" "TCP 拥塞控制与内核调优"
 if [ "$has_script_update" -eq 1 ]; then
-echo -e "   ${CYAN}${BOLD}11${NC}  ${GREEN}更新脚本${NC}  ${RED}·${NC} ${GREEN}可更新版本${remote_script_version}${NC}"
+echo -e "   ${CYAN}${BOLD}12${NC}  ${GREEN}更新脚本${NC}  ${RED}·${NC} ${GREEN}可更新版本${remote_script_version}${NC}"
 else
-ui_item "11" "更新脚本" "从 GitHub 同步最新版本"
+ui_item "12" "更新脚本" "从 GitHub 同步最新版本"
 fi
-ui_item "12" "完全卸载" "停止并清理全部组件与自启"
+ui_item "13" "完全卸载" "停止并清理全部组件与自启"
 echo ""
 ui_rule "$CYAN" 64
 ui_item "0" "退出脚本" "保持后台服务继续运行" "$YELLOW"
 ui_rule "$CYAN" 64
 echo ""
-echo -ne "  ${CYAN}${BOLD}➜${NC} 请输入选项 [0-12]: "
+echo -ne "  ${CYAN}${BOLD}➜${NC} 请输入选项 [0-13]: "
 read -r menu_choice || { echo ""; exit 0; }
 case "$menu_choice" in
 1) quicktunnel_all_in_one ;;
@@ -5601,10 +5699,11 @@ case "$menu_choice" in
 6) feature_rotate_credentials ;;
 7) feature_update_kernels ;;
 8) feature_protocol_management ;;
-9) feature_view_logs ;;
-10) feature_bbr_menu ;;
-11) feature_update_script ;;
-12)
+9) feature_change_node_tag ;;
+10) feature_view_logs ;;
+11) feature_bbr_menu ;;
+12) feature_update_script ;;
+13)
 uninstall_all
 pause_any_key
 ;;

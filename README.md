@@ -4,15 +4,17 @@
 bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/allinone.sh)
 ```
 
+安装完成后自动创建快速启动命令 `aio`：直接运行 `aio` 打开主菜单，`aio nodes` 查看节点，`aio uninstall` 完全卸载。
+
 ---
 
 ## 主菜单与管理功能
 
-主菜单采用现代化分组卡片布局：顶部显示脚本标题与当前版本号，并实时显示安装状态（已安装 / 未安装）和开机自启状态（systemd / OpenRC / cron / rc.local / 未配置）；功能项按「部署与连接」「端口与配置」「运维与更新」分区展示，保留原有 `1–12` 与 `0` 的编号和顺序不变。
+主菜单采用现代化分组卡片布局：顶部显示脚本标题与当前版本号，并实时显示安装状态（已安装 / 未安装）和开机自启状态（systemd / OpenRC / cron / rc.local / 未配置）；功能项按「部署与连接」「端口与配置」「运维与更新」分区展示，保留原有 `1–13` 与 `0` 的编号和顺序不变。
 
 | 菜单 | 功能 | 说明 |
 | --- | --- | --- |
-| `1` | 安装/重装 | 选择独立 IP / NAT 模式、Argo 临时/固定隧道、本地入口端口、IP 类型与节点前缀，自动下载并启动全部组件；安装前会检查 VPS 已有服务占用的 TCP/UDP 端口并自动避让，避免冲突 |
+| `1` | 安装/重装 | 选择独立 IP / NAT 模式、Argo 临时/固定隧道、本地入口端口、IP 类型与节点前缀，自动下载并启动全部组件；安装前会检查 VPS 已有服务占用的 TCP/UDP 端口并自动避让，避免冲突；安装完成后自动创建快速启动命令 `aio`（软链到当前脚本，在线运行时安装到 `/usr/local/bin/allinone` 并软链 `/usr/local/bin/aio`） |
 | `2` | 查看节点及订阅 | 输出 `/opt/allinone_quick/v2ray.txt`（含节点状态、通用链接、订阅地址与排障提示） |
 | `3` | 重启全部代理服务 | 按 `/opt/allinone_quick/restart.env` 白名单参数重新拉起全部已启用服务，并同步刷新开机自启配置 |
 | `4` | 更换全部代理端口 | 重新分配直连端口段与 Argo 本地入口组，自动避开现有订阅端口并放行防火墙（订阅端口与随机路径请在菜单 `6` 更换） |
@@ -20,10 +22,11 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs
 | `6` | 更换UUID/密码/订阅路径端口 | 二级菜单可按序号单独或全部轮换：UUID、通用密码、Shadowsocks IPv6 密码、Snell PSK、Reality 密钥/ShortID、派生路径/用户名、订阅随机安全路径（`7`）、本机订阅端口（`8`），`9` 为全部轮换 |
 | `7` | 更新内核 | 全部或单独更新 sing-box / cloudflared / Snell / Juicity / Brook / Mita / Sudoku，临时下载校验、保留 `.bak` 后原子替换并重启；GitHub 资源直连失败时自动切换公用 GitHub 代理重试，失败会显示 curl 退出码、HTTP 状态与原因，大文件中途断开可自动断点续传 |
 | `8` | 协议管理(删除/恢复某个协议) | 停用 / 恢复指定协议，自动同步 sing-box 入站、独立服务、节点链接、订阅与重启项；状态持久化到 `DISABLED_PROTOCOLS` |
-| `9` | 查看运行日志 | 查看各服务日志（含 `autostart.log` 汇总）、服务进程与端口监听状态、订阅文件状态、开机自启状态 |
-| `10` | BBR加速(开启/关闭/查看) | 开启（BBR + fq + 4K 调优）、关闭（切回 `cubic + fq_codel` 并更新持久化文件）、查看当前 sysctl 状态 |
-| `11` | 更新脚本 | 从 `https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/allinone.sh` 获取最新脚本（直连失败自动切换 9 个公用 GitHub 代理），校验 shebang、`bash -n` 语法与 12 位版本号；显示新旧版本差异提示（远程版本更低或相同时需确认覆盖），备份旧脚本为 `.bak` 后原子替换并重新载入新版本主菜单；主菜单会自动检测 GitHub 版本，远程版本更高时菜单 `11` 在同一行显示“可更新版本YYYYMMDDXXXX”提示（文字绿色，中间分隔符 `·` 红色） |
-| `12` | 完全卸载 | 停止全部进程并清理 `/opt/allinone_quick`、订阅目录、端口记录、调优文件、cloudflared 配置、开机自启入口等 |
+| `9` | 修改节点前缀 | 自定义节点名称前缀或输入 `auto` 恢复自动获取机房归属 (ISP-City-CC)；保存到 `restart.env` 并重新生成 `nodes.txt`、`clash.yaml`、`surge.conf`、`v2ray.txt` 与静态订阅，不重启代理服务，修改后重新导入订阅即可 |
+| `10` | 查看运行日志 | 查看各服务日志（含 `autostart.log` 汇总）、服务进程与端口监听状态、订阅文件状态、开机自启状态 |
+| `11` | BBR加速(开启/关闭/查看) | 开启（BBR + fq + 4K 调优）、关闭（切回 `cubic + fq_codel` 并更新持久化文件）、查看当前 sysctl 状态 |
+| `12` | 更新脚本 | 从 `https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/allinone.sh` 获取最新脚本（直连失败自动切换 9 个公用 GitHub 代理），校验 shebang、`bash -n` 语法与 12 位版本号；显示新旧版本差异提示（远程版本更低或相同时需确认覆盖），备份旧脚本为 `.bak` 后原子替换并重新载入新版本主菜单；主菜单会自动检测 GitHub 版本，远程版本更高时菜单 `12` 在同一行显示“可更新版本YYYYMMDDXXXX”提示（文字绿色，中间分隔符 `·` 红色） |
+| `13` | 完全卸载 | 停止全部进程并清理 `/opt/allinone_quick`、订阅目录、端口记录、调优文件、cloudflared 配置、开机自启入口、`/usr/local/bin/aio` 等 |
 | `0` | 退出脚本 | 退出交互菜单（不停止已运行服务） |
 
 > **说明**：
@@ -33,7 +36,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs
 > * **纯 IPv6 / 隧道 IPv4 主机加速**：脚本会识别默认 IPv4 路由是否走 `wg*`、`tun*`、`warp*` 等隧道网卡；无原生 IPv4 的纯 IPv6 VPS（含通过 WARP 等提供 IPv4 出站的情况）不会把隧道 IPv4 当作节点 IPv4，并自动将 `cloudflared` 的 `--edge-ip-version` 设为 `6`。同时 Sing-box 配置会写入 `dns.servers=[{"type":"local","tag":"local"}]` 与 `route.default_domain_resolver={server:"local",strategy:"prefer_ipv6"}`，让双栈域名优先走原生 IPv6，避免掉入慢速隧道 IPv4；双栈主机在 IPv6 优先模式（`IP_CHOICE=2`）下同样启用该解析策略。已有安装在菜单 `3` 重启时会自动修正旧的 `IPS=4`（同步写回 `restart.env` 与 `cloudflared.service`）并给现有 `singbox.json` 补上该解析策略（需要 `jq`）。
 > * 固定隧道修改 Argo 本地入口端口后，如 Cloudflare 控制台 Public Hostname 显式填写了回源端口，请同步为新端口。
 > * 临时隧道（Quick Tunnel）执行「重启服务」后会重新分配 `trycloudflare.com` 域名，原节点域名不会自动刷新；如 Argo 节点不通，请重新执行菜单 `1`「安装/重装」。
-> * **开机自启**：安装完成后自动写入 `/opt/allinone_quick/boot_start.sh`（读取 `/opt/allinone_quick/restart.env` 与 `DISABLED_PROTOCOLS`，按当前启用状态拉起 Sing-box、Argo 分流器、cloudflared 隧道、Snell、Juicity、Brook、Mieru、Sudoku 与订阅 HTTP 服务，并记录日志到 `/opt/allinone_quick/autostart.log`）。优先注册 systemd 服务 `allinone-proxy.service`；无 systemd 时依次使用 OpenRC（`/etc/init.d/allinone-proxy`）、cron `@reboot` 或 `/etc/rc.local`。菜单 `3`、`4`、`5`、`6`、`7`、`8` 应用变更后会自动刷新自启配置；协议管理停用 Mieru 或同时停用两个 Argo 协议时，会同步停用对应的 `mita.service`/`cloudflared.service` 自启。菜单 `9` 的「服务与端口运行状态」会显示开机自启状态；菜单 `11` 卸载时会清理全部自启入口与启动脚本。临时隧道重启 VPS 后同样会分配新域名，需重新安装刷新节点。
+> * **开机自启**：安装完成后自动写入 `/opt/allinone_quick/boot_start.sh`（读取 `/opt/allinone_quick/restart.env` 与 `DISABLED_PROTOCOLS`，按当前启用状态拉起 Sing-box、Argo 分流器、cloudflared 隧道、Snell、Juicity、Brook、Mieru、Sudoku 与订阅 HTTP 服务，并记录日志到 `/opt/allinone_quick/autostart.log`）。优先注册 systemd 服务 `allinone-proxy.service`；无 systemd 时依次使用 OpenRC（`/etc/init.d/allinone-proxy`）、cron `@reboot` 或 `/etc/rc.local`。菜单 `3`、`4`、`5`、`6`、`7`、`8` 应用变更后会自动刷新自启配置；协议管理停用 Mieru 或同时停用两个 Argo 协议时，会同步停用对应的 `mita.service`/`cloudflared.service` 自启。菜单 `10` 的「服务与端口运行状态」会显示开机自启状态；菜单 `9` 修改节点前缀会同步刷新节点与订阅文件并保留自启配置；菜单 `13` 卸载时会清理全部自启入口、启动脚本与快速启动命令 `aio`。临时隧道重启 VPS 后同样会分配新域名，需重新安装刷新节点。
 
 ---
 
