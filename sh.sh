@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010022"
+SCRIPT_VERSION="202701010023"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -5559,7 +5559,7 @@ fi
 echo ""
 ui_rule "$CYAN" 64 "╭"
 echo -e "  ${CYAN}│${NC}  ${BOLD}${WHITE}梭哈全协议部署管理脚本${NC}  ${DIM}Suoha Proxy Suite${NC}"
-echo -e "  ${CYAN}│${NC}  ${DIM}14 协议 · Sing-box · Argo · 0-RTT 加速代理全协议部署管理脚本${NC}"
+echo -e "  ${CYAN}│${NC}  ${CYAN}${BOLD}代理全协议部署管理脚本${NC}"
 ui_rule "$CYAN" 64 "╰"
 echo -e "   ${DIM}当前版本${NC} ${YELLOW}${SCRIPT_VERSION}${NC}    ${DIM}状态${NC} ${installed_clr}● ${installed_text}${NC}    ${DIM}开机自启${NC} ${auto_clr}● ${auto_text}${NC}"
 echo ""
