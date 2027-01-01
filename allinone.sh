@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701020001"
+SCRIPT_VERSION="202701020002"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/allinone.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -5965,8 +5965,8 @@ fi
 return 1
 }
 function main_menu() {
-local auto_mode="" auto_text="" auto_clr="$YELLOW"
-local installed_text="" installed_clr="$YELLOW"
+local auto_mode="" auto_text=""
+local installed_text=""
 local remote_script_version="" has_script_update=0
 remote_script_version=$(get_remote_script_version 2>/dev/null || true)
 if [[ "$remote_script_version" =~ ^[0-9]{12}$ ]] && (( 10#$remote_script_version > 10#$SCRIPT_VERSION )); then
@@ -5976,28 +5976,25 @@ while true; do
 clear
 auto_mode=""
 auto_text="未配置"
-auto_clr="$YELLOW"
 if [ -f "/opt/allinone_quick/autostart.mode" ]; then
 auto_mode=$(tr -d ' \r\n' < "/opt/allinone_quick/autostart.mode" 2>/dev/null)
 case "$auto_mode" in
-systemd) auto_text="systemd 已启用"; auto_clr="$GREEN" ;;
-openrc) auto_text="OpenRC 已启用"; auto_clr="$GREEN" ;;
-cron) auto_text="cron 已启用"; auto_clr="$GREEN" ;;
-rc-local) auto_text="rc.local 已启用"; auto_clr="$GREEN" ;;
-*) auto_text="未配置"; auto_clr="$YELLOW" ;;
+systemd) auto_text="systemd 已启用" ;;
+openrc) auto_text="OpenRC 已启用" ;;
+cron) auto_text="cron 已启用" ;;
+rc-local) auto_text="rc.local 已启用" ;;
+*) auto_text="未配置" ;;
 esac
 fi
 installed_text="未安装"
-installed_clr="$YELLOW"
 if [ -f "/opt/allinone_quick/restart.env" ]; then
 installed_text="已安装"
-installed_clr="$GREEN"
 fi
 echo ""
 ui_rule "$CYAN" 64 "╭" "╮"
 echo -e "  ${CYAN}│${NC}                    ${CYAN}${BOLD}代理全协议部署管理脚本${NC}                    ${CYAN}│${NC}"
 ui_rule "$CYAN" 64 "╰" "╯"
-echo -e "   ${DIM}当前版本${NC} ${YELLOW}${SCRIPT_VERSION}${NC}    ${DIM}状态${NC} ${installed_clr}● ${installed_text}${NC}    ${DIM}开机自启${NC} ${auto_clr}● ${auto_text}${NC}"
+echo -e "   ${CYAN}${BOLD}当前版本 ${SCRIPT_VERSION}    状态 ● ${installed_text}    开机自启 ● ${auto_text}${NC}"
 echo ""
 ui_rule "$CYAN" 64
 ui_section "部署与连接"
