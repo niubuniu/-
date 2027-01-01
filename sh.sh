@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010004"
+SCRIPT_VERSION="202701010005"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -259,7 +259,103 @@ fi
 fi
 show_progress 12 "系统基础依赖检查完成"
 }
+function is_tunnel_iface() {
+local dev="$1"
+case "$dev" in
+wg*|tun*|tap*|utun*|ppp*|tailscale*|zt*|warp*|CloudflareWARP*|cloudflare*|nordlynx*|mihomo*|clash*|sing-box*|singbox*|xray*|v2ray*|proxy*|docker*|br-*|veth*|virbr*|dummy*)
+return 0 ;;
+esac
+if command -v ip >/dev/null 2>&1; then
+local link_info=""
+link_info=$(ip -d link show dev "$dev" 2>/dev/null | head -n 2)
+if printf '%s\n' "$link_info" | grep -qiE 'wireguard|tun[^a-z]|tap[^a-z]|ppp|gre|sit|ipip|vxlan'; then
+return 0
+fi
+fi
+return 1
+}
+function has_native_ipv4() {
+local dev=""
+if command -v ip >/dev/null 2>&1; then
+dev=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+if [ -z "$dev" ]; then
+dev=$(ip -4 route show table all 2>/dev/null | awk '$1=="default"{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+fi
+fi
+if [ -z "$dev" ] && [ -r /proc/net/route ]; then
+dev=$(awk 'NR>1 && $2=="00000000" {print $1; exit}' /proc/net/route 2>/dev/null)
+fi
+[ -n "$dev" ] || return 1
+if is_tunnel_iface "$dev"; then
+return 1
+fi
+return 0
+}
+function has_ipv6_route() {
+if ! command -v ip >/dev/null 2>&1; then
+return 0
+fi
+local dev=""
+dev=$(ip -6 route get 2606:4700:4700::1111 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+if [ -z "$dev" ]; then
+dev=$(ip -6 route show table all 2>/dev/null | awk '$1=="default"{for(i=1;i<=NF;i++) if($i=="dev"){print $(i+1); exit}}')
+fi
+[ -n "$dev" ]
+}
+function get_cloudflared_edge_version() {
+local v4="${1:-}"
+local v6="${2:-}"
+if ! has_native_ipv4; then
+if [ -n "$v6" ] || has_ipv6_route; then
+echo "6"
+return 0
+fi
+fi
+if [ -z "$v4" ] && [ -n "$v6" ]; then
+echo "6"
+return 0
+fi
+echo "4"
+}
+function should_prefer_ipv6_outbound() {
+local v6="${1:-}"
+local choice="${2:-}"
+if ! has_ipv6_route; then
+return 1
+fi
+if ! has_native_ipv4; then
+return 0
+fi
+if [ -n "$v6" ] && [ "$choice" == "2" ]; then
+return 0
+fi
+return 1
+}
+function ensure_singbox_ipv6_preference() {
+local v6="${1:-}"
+local choice="${2:-}"
+local cfg="/opt/suoha_quick/singbox.json"
+[ -f "$cfg" ] || return 0
+if ! should_prefer_ipv6_outbound "$v6" "$choice"; then
+return 0
+fi
+if command -v jq >/dev/null 2>&1; then
+if jq -e '.dns.servers[]? | select(.type == "local")' "$cfg" >/dev/null 2>&1 && jq -e '.route.default_domain_resolver.strategy == "prefer_ipv6"' "$cfg" >/dev/null 2>&1; then
+return 0
+fi
+jq '.dns = {"servers":[{"type":"local","tag":"local"}],"final":"local"} | .route = ((.route // {}) + {"default_domain_resolver":{"server":"local","strategy":"prefer_ipv6"}})' "$cfg" > "$cfg.ipv6tmp" 2>/dev/null || { rm -f "$cfg.ipv6tmp"; return 0; }
+if [ -s "$cfg.ipv6tmp" ] && /opt/suoha_quick/sing-box check -c "$cfg.ipv6tmp" >/dev/null 2>&1; then
+mv -f "$cfg.ipv6tmp" "$cfg"
+else
+rm -f "$cfg.ipv6tmp"
+fi
+fi
+return 0
+}
 function get_server_ip() {
+if ! has_native_ipv4; then
+return 0
+fi
 local ip=""
 ip=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')
 if [[ ! "$ip" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ || "$ip" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.|127\.) ]]; then
@@ -1031,8 +1127,12 @@ fi
 if [ -z "$server_ipv6" ]; then
 server_ipv6=$(get_server_ipv6 2>/dev/null)
 fi
+local detected_ips=""
+detected_ips=$(get_cloudflared_edge_version "$server_ip" "$server_ipv6")
 if [ -z "$ips" ]; then
-if [ -z "$server_ip" ] && [ -n "$server_ipv6" ]; then ips="6"; else ips="4"; fi
+ips="${detected_ips:-4}"
+elif [ "$ips" == "4" ] && [ "$detected_ips" == "6" ]; then
+ips="6"
 fi
 if [ "$tunnel_mode" == "2" ] && [ -z "$argo_domain" ] && [ -n "$custom_argo_domain" ]; then
 argo_domain="$custom_argo_domain"
@@ -1126,12 +1226,35 @@ fi
 fi
 }
 function render_singbox_config() {
+local sb_prefer_ipv6=0
+if should_prefer_ipv6_outbound "${server_ipv6:-}" "${ip_choice:-}"; then
+sb_prefer_ipv6=1
+fi
+local sb_dns_route=""
+if [ "$sb_prefer_ipv6" -eq 1 ]; then
+sb_dns_route='
+  "dns": {
+    "servers": [
+      {
+        "type": "local",
+        "tag": "local"
+      }
+    ],
+    "final": "local"
+  },
+  "route": {
+    "default_domain_resolver": {
+      "server": "local",
+      "strategy": "prefer_ipv6"
+    }
+  },'
+fi
 cat > /opt/suoha_quick/singbox.json <<EOF
 {
   "log": {
     "level": "error",
     "timestamp": true
-  },
+  },${sb_dns_route}
   "inbounds": [
     {
       "type": "vless",
@@ -1342,6 +1465,23 @@ mv -f /opt/suoha_quick/singbox.tmp.json /opt/suoha_quick/singbox.json
 naive_supported=0
 else
 rm -f /opt/suoha_quick/singbox.tmp.json
+if [ "$sb_prefer_ipv6" -eq 1 ]; then
+jq 'del(.dns, .route)' /opt/suoha_quick/singbox.json > /opt/suoha_quick/singbox.tmp.json 2>/dev/null
+if [ -s /opt/suoha_quick/singbox.tmp.json ] && /opt/suoha_quick/sing-box check -c /opt/suoha_quick/singbox.tmp.json >/dev/null 2>&1; then
+mv -f /opt/suoha_quick/singbox.tmp.json /opt/suoha_quick/singbox.json
+sb_prefer_ipv6=0
+else
+rm -f /opt/suoha_quick/singbox.tmp.json
+jq 'del(.dns, .route) | del(.inbounds[] | select(.type == "naive"))' /opt/suoha_quick/singbox.json > /opt/suoha_quick/singbox.tmp.json 2>/dev/null
+if [ -s /opt/suoha_quick/singbox.tmp.json ] && /opt/suoha_quick/sing-box check -c /opt/suoha_quick/singbox.tmp.json >/dev/null 2>&1; then
+mv -f /opt/suoha_quick/singbox.tmp.json /opt/suoha_quick/singbox.json
+sb_prefer_ipv6=0
+naive_supported=0
+else
+rm -f /opt/suoha_quick/singbox.tmp.json
+fi
+fi
+fi
 fi
 fi
 fi
@@ -4548,10 +4688,7 @@ echo ""
 echo -e "${YELLOW}正在探测服务器双栈公网 IP...${NC}"
 server_ip=$(get_server_ip)
 server_ipv6=$(get_server_ipv6)
-ips=4
-if [ -z "$server_ip" ] && [ -n "$server_ipv6" ]; then
-ips=6
-fi
+ips=$(get_cloudflared_edge_version "$server_ip" "$server_ipv6")
 if [ "$VPS_MODE" == "2" ]; then
 ip_choice=2
 echo -e "${YELLOW}NAT VPS 模式：直连节点将只使用 IPv6 (${server_ipv6:-未检测到})，TCP/UDP 直连协议不占用 IPv4 端口${NC}"
@@ -4658,6 +4795,7 @@ fi
 show_progress 49 "正在探测服务器双栈公网 IP..."
 server_ip=$(get_server_ip)
 server_ipv6=$(get_server_ipv6)
+ips=$(get_cloudflared_edge_version "$server_ip" "$server_ipv6")
 show_progress 52 "正在自签 www.bing.com TLS 证书与 Reality X25519 密钥..."
 cat > /opt/suoha_quick/cert/openssl.cnf <<EOF
 [req]
@@ -4857,10 +4995,7 @@ local naive_status="已启用 (端口:${port_naive})"
 if [ $naive_supported -eq 0 ]; then
 naive_status="当前 Sing-box 内核不支持 naive 入站，已自动跳过"
 fi
-ips=4
-if [ -z "$server_ip" ] && [ -n "$server_ipv6" ]; then
-ips=6
-fi
+ips=$(get_cloudflared_edge_version "$server_ip" "$server_ipv6")
 local argo_domain=""
 local tunnel_ok=0
 if [ "$tunnel_mode" == "2" ]; then
@@ -5084,13 +5219,14 @@ fi
 return 1
 fi
 local VPS_MODE NAT_SUB_PORT
-local TUNNEL_MODE CUSTOM_ARGO_DOMAIN ARGO_DOMAIN IP_CHOICE IPS
+local TUNNEL_MODE CUSTOM_ARGO_DOMAIN ARGO_DOMAIN IP_CHOICE IPS SERVER_IPV6
 local PORT_ARGO_ENTRY PORT_ARGO_VL PORT_ARGO_TR PORT_REALITY PORT_ANYTLS PORT_HY2 PORT_TUIC
 local PORT_SNELL PORT_SS_V6 PORT_REL_GRPC PORT_NAIVE PORT_JUICITY PORT_BROOK PORT_MIERU PORT_SUDOKU
 local SUB_PORT SUB_TOKEN PASSWORD_ALL UUID MIERU_USER
 local NAIVE_SUPPORTED SNELL_INSTALLED JUICITY_OK BROOK_OK MIERU_OK SUDOKU_OK
 local DISABLED_PROTOCOLS
 DISABLED_PROTOCOLS=""
+SERVER_IPV6=""
 while IFS='=' read -r k v; do
 v="${v%$'\r'}"
 case "$k" in
@@ -5123,6 +5259,7 @@ UUID) UUID="$v" ;;
 MIERU_USER) MIERU_USER="$v" ;;
 NAIVE_SUPPORTED) NAIVE_SUPPORTED="$v" ;;
 SNELL_INSTALLED) SNELL_INSTALLED="$v" ;;
+SERVER_IPV6) SERVER_IPV6="$v" ;;
 JUICITY_OK) JUICITY_OK="$v" ;;
 BROOK_OK) BROOK_OK="$v" ;;
 MIERU_OK) MIERU_OK="$v" ;;
@@ -5130,6 +5267,20 @@ SUDOKU_OK) SUDOKU_OK="$v" ;;
 DISABLED_PROTOCOLS) DISABLED_PROTOCOLS="$v" ;;
 esac
 done < /opt/suoha_quick/restart.env
+IPS="${IPS:-4}"
+local auto_ips=""
+auto_ips=$(get_cloudflared_edge_version "" "")
+if [ "$auto_ips" == "6" ] && [ "$IPS" != "6" ]; then
+IPS="6"
+if [ -f /opt/suoha_quick/restart.env ]; then
+if grep -q '^IPS=' /opt/suoha_quick/restart.env 2>/dev/null; then
+sed -i 's/^IPS=.*/IPS=6/' /opt/suoha_quick/restart.env 2>/dev/null || true
+else
+printf '\nIPS=6\n' >> /opt/suoha_quick/restart.env 2>/dev/null || true
+fi
+fi
+fi
+ensure_singbox_ipv6_preference "${SERVER_IPV6:-}" "${IP_CHOICE:-}"
 local sb_enabled=0
 local _p
 for _p in argo_vless argo_trojan reality reality_grpc anytls naive hy2 tuic ss; do
@@ -5175,6 +5326,9 @@ if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
 has_systemd=1
 fi
 if [ $has_systemd -eq 1 ] && [ -f /etc/systemd/system/cloudflared.service ]; then
+if grep -qE -e '--edge-ip-version [46]' /etc/systemd/system/cloudflared.service 2>/dev/null && ! grep -qE -e "--edge-ip-version ${IPS}([^0-9]|$)" /etc/systemd/system/cloudflared.service 2>/dev/null; then
+sed -i -E "s/--edge-ip-version [46]/--edge-ip-version ${IPS}/g" /etc/systemd/system/cloudflared.service 2>/dev/null || true
+fi
 systemctl daemon-reload >/dev/null 2>&1
 systemctl restart cloudflared >/dev/null 2>&1
 elif [ -f /etc/cloudflared/config.yml ]; then
