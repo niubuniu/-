@@ -4,8 +4,8 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010005"
-SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh"
+SCRIPT_VERSION="202701010007"
+SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
 exec bash "$0" "$@"
@@ -5476,9 +5476,65 @@ echo -e "查看节点及订阅请输入 2。"
 pause_any_key
 fi
 }
+function get_remote_script_version() {
+local cache_file="/tmp/suoha_remote_version.cache"
+local now="" ts="" cached=""
+now=$(date +%s 2>/dev/null || true)
+if [ -f "$cache_file" ] && [ -n "$now" ]; then
+read -r ts cached < "$cache_file" 2>/dev/null || true
+if [[ "$ts" =~ ^[0-9]+$ ]]; then
+if [[ "$cached" =~ ^[0-9]{12}$ ]] && [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -lt 300 ]; then
+echo "$cached"
+return 0
+fi
+if [ "$cached" == "0" ] && [ $((now - ts)) -ge 0 ] && [ $((now - ts)) -lt 120 ]; then
+return 1
+fi
+fi
+fi
+local tmpf=""
+tmpf=$(mktemp 2>/dev/null) || tmpf="/tmp/suoha_remote_ver.$$"
+local ver=""
+if command -v curl >/dev/null 2>&1; then
+if curl -fsSL --connect-timeout 1 --max-time 2 -o "$tmpf" "$SCRIPT_UPDATE_URL" 2>/dev/null; then
+ver=$(sed -nE 's/^SCRIPT_VERSION="([0-9]{12})"$/\1/p' "$tmpf" 2>/dev/null | head -n 1)
+fi
+if [ -z "$ver" ]; then
+local prefix tries=0
+for prefix in "${GITHUB_PROXY_PREFIXES[@]}"; do
+tries=$((tries+1))
+if [ "$tries" -gt 3 ]; then
+break
+fi
+if curl -fsSL --connect-timeout 1 --max-time 2 -o "$tmpf" "${prefix}${SCRIPT_UPDATE_URL}" 2>/dev/null; then
+ver=$(sed -nE 's/^SCRIPT_VERSION="([0-9]{12})"$/\1/p' "$tmpf" 2>/dev/null | head -n 1)
+[ -n "$ver" ] && break
+fi
+done
+fi
+fi
+rm -f "$tmpf" 2>/dev/null
+if [ -n "$now" ] && [ -d /tmp ]; then
+if [ -n "$ver" ]; then
+printf '%s %s\n' "$now" "$ver" > "$cache_file" 2>/dev/null || true
+else
+printf '%s 0\n' "$now" > "$cache_file" 2>/dev/null || true
+fi
+fi
+if [ -n "$ver" ]; then
+echo "$ver"
+return 0
+fi
+return 1
+}
 function main_menu() {
 local auto_mode="" auto_text="" auto_clr="$YELLOW"
 local installed_text="" installed_clr="$YELLOW"
+local remote_script_version="" has_script_update=0
+remote_script_version=$(get_remote_script_version 2>/dev/null || true)
+if [[ "$remote_script_version" =~ ^[0-9]{12}$ ]] && (( 10#$remote_script_version > 10#$SCRIPT_VERSION )); then
+has_script_update=1
+fi
 while true; do
 clear
 auto_mode=""
@@ -5505,7 +5561,7 @@ ui_rule "$CYAN" 64 "╭"
 echo -e "  ${CYAN}│${NC}  ${BOLD}${WHITE}梭哈全协议部署管理脚本${NC}  ${DIM}Suoha Proxy Suite${NC}"
 echo -e "  ${CYAN}│${NC}  ${DIM}14 协议 · Sing-box · Argo · 0-RTT 加速${NC}"
 ui_rule "$CYAN" 64 "╰"
-echo -e "   ${DIM}版本${NC} ${YELLOW}${SCRIPT_VERSION}${NC}    ${DIM}状态${NC} ${installed_clr}● ${installed_text}${NC}    ${DIM}开机自启${NC} ${auto_clr}● ${auto_text}${NC}"
+echo -e "   ${DIM}当前版本${NC} ${YELLOW}${SCRIPT_VERSION}${NC}    ${DIM}状态${NC} ${installed_clr}● ${installed_text}${NC}    ${DIM}开机自启${NC} ${auto_clr}● ${auto_text}${NC}"
 echo ""
 ui_rule "$CYAN" 64
 ui_section "部署与连接"
@@ -5523,7 +5579,12 @@ echo ""
 ui_section "运维与更新"
 ui_item "9" "查看运行日志" "日志、进程、端口与自启状态"
 ui_item "10" "BBR加速(开启/关闭/查看)" "TCP 拥塞控制与内核调优"
+if [ "$has_script_update" -eq 1 ]; then
+ui_item "11" "更新脚本" "从 GitHub 同步最新版本" "$YELLOW"
+echo -e "        ${YELLOW}${BOLD}⬆ 最新版本 ${remote_script_version}${NC}  ${RED}${BOLD}[可更新]${NC}"
+else
 ui_item "11" "更新脚本" "从 GitHub 同步最新版本"
+fi
 ui_item "12" "完全卸载" "停止并清理全部组件与自启" "$RED"
 echo ""
 ui_rule "$CYAN" 64
