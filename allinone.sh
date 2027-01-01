@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010027"
+SCRIPT_VERSION="202701020001"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/allinone.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -1114,8 +1114,8 @@ frag="${frag%%-Trojan-*}"
 node_tag="$frag"
 fi
 fi
-[ -z "$node_tag" ] && node_tag="Allinone_Node"
-[ -z "$node_tag_source" ] && node_tag_source="自动获取机房归属"
+[ -z "$node_tag" ] && node_tag=$(get_default_node_tag)
+[ -z "$node_tag_source" ] && node_tag_source="本机主机名"
 if [ -z "$server_ip" ] && [ -f "$dir/nodes.txt" ]; then
 server_ip=$(grep -oE '@[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+:' "$dir/nodes.txt" 2>/dev/null | head -n 1 | sed -E 's/^@//; s/:$//')
 fi
@@ -2313,10 +2313,112 @@ fi
 rm -rf "$tmp_dir"
 [ "$ok" == "1" ]
 }
+function get_default_node_tag() {
+local hn=""
+if command -v hostname >/dev/null 2>&1; then
+hn=$(hostname 2>/dev/null || true)
+fi
+if [ -z "$hn" ] && [ -n "${HOSTNAME:-}" ]; then
+hn="$HOSTNAME"
+fi
+if [ -z "$hn" ] && [ -r /etc/hostname ]; then
+hn=$(head -n 1 /etc/hostname 2>/dev/null || true)
+fi
+hn=$(printf '%s' "$hn" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+if [ -z "$hn" ]; then
+hn="Allinone_Node"
+fi
+printf '%s' "$hn" | sed -e 's/ /%20/g' -e 's/,/%2C/g'
+}
+function get_hostname_display() {
+get_default_node_tag | sed -e 's/%20/ /g' -e 's/%2C/,/g'
+}
+function ensure_opt_targets_file() {
+local f="/opt/allinone_quick/opt_targets.conf"
+if [ ! -f "$f" ]; then
+mkdir -p /opt/allinone_quick 2>/dev/null || true
+cat > "$f" <<'EOF'
+domain|cf.090227.xyz|优选cf.090227
+domain|cloudflare.182682.xyz|优选182682
+domain|saas.sin.fan|优选saas.sin.fan
+domain|cf.877774.xyz|优选877774
+domain|skk.moe|优选skk.moe
+EOF
+fi
+}
+function get_opt_preview_host() {
+local f="/opt/allinone_quick/opt_targets.conf"
+local first=""
+if [ -f "$f" ]; then
+first=$(awk -F'|' '$1=="domain" && $2!="" {print $2; exit}' "$f" 2>/dev/null)
+if [ -z "$first" ]; then
+first=$(awk -F'|' '$2!="" {print $2; exit}' "$f" 2>/dev/null)
+fi
+if [ -z "$first" ]; then
+echo "默认 Argo 域名"
+return 0
+fi
+echo "$first"
+return 0
+fi
+echo "cf.090227.xyz"
+}
+function is_valid_opt_domain() {
+local dom="$1"
+[ -z "$dom" ] && return 1
+case "$dom" in
+*'|'*|*'/'*|*' '*) return 1 ;;
+esac
+[[ "$dom" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] || return 1
+case "$dom" in
+*..*) return 1 ;;
+esac
+return 0
+}
+function is_valid_ip_addr() {
+local ip="$1"
+[ -z "$ip" ] && return 1
+case "$ip" in
+*'|'*|*' '*) return 1 ;;
+esac
+if command -v python3 >/dev/null 2>&1; then
+python3 -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$ip" >/dev/null 2>&1 && return 0
+return 1
+fi
+[[ "$ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+local IFS='.' o
+for o in $ip; do
+[ "$((10#$o))" -le 255 ] || return 1
+done
+return 0
+}
+function normalize_opt_label() {
+local raw="$1"
+printf '%s' "$raw" | tr -d '|\r\n' | sed -e 's/[[:space:]]/_/g'
+}
 function render_nodes_and_outputs() {
 local dir="/opt/allinone_quick"
-local opt_domains=("cf.090227.xyz" "cloudflare.182682.xyz" "saas.sin.fan" "cf.877774.xyz" "skk.moe")
-local opt_labels=("优选cf.090227" "优选182682" "优选saas.sin.fan" "优选877774" "优选skk.moe")
+ensure_opt_targets_file
+local targets_file="/opt/allinone_quick/opt_targets.conf"
+local -a opt_domains=()
+local -a opt_labels=()
+local -a opt_ips=()
+local -a opt_ip_labels=()
+local _opt_type="" _opt_val="" _opt_label=""
+while IFS='|' read -r _opt_type _opt_val _opt_label; do
+case "$_opt_type" in
+domain)
+[ -z "$_opt_val" ] && continue
+opt_domains+=("$_opt_val")
+opt_labels+=("${_opt_label:-优选$_opt_val}")
+;;
+ip)
+[ -z "$_opt_val" ] && continue
+opt_ips+=("$_opt_val")
+opt_ip_labels+=("${_opt_label:-优选IP-$_opt_val}")
+;;
+esac
+done < "$targets_file"
 local use_opt_domain=0
 if [ "$ip_choice" == "4" ]; then
 use_opt_domain=1
@@ -2369,22 +2471,39 @@ local proxy_names=()
 local argo_host="$argo_domain"
 local argo_sni="$argo_domain"
 if [ $use_opt_domain -eq 1 ]; then
+if [ ${#opt_domains[@]} -gt 0 ]; then
 argo_host="${opt_domains[0]}"
 argo_sni="${opt_domains[0]}"
+else
+use_opt_domain=0
 fi
-local argo_domains=("$argo_host" "${opt_domains[@]}")
-local argo_labels=("默认Argo" "${opt_labels[@]}")
+fi
+local -a argo_domains=("$argo_host")
+local -a argo_labels=("默认Argo")
+local _oi=0
+for _oi in "${!opt_domains[@]}"; do
+argo_domains+=("${opt_domains[$_oi]}")
+argo_labels+=("${opt_labels[$_oi]}")
+done
+for _oi in "${!opt_ips[@]}"; do
+argo_domains+=("${opt_ips[$_oi]}")
+argo_labels+=("${opt_ip_labels[$_oi]}")
+done
 if ! is_protocol_disabled argo_vless && [ -n "$argo_host" ]; then
 for idx in "${!argo_domains[@]}"; do
 local d="${argo_domains[$idx]}"
 local l="${argo_labels[$idx]}"
+local d_uri="$d"
+if [[ "$d" == *:* && "$d" != \[* ]]; then
+d_uri="[$d]"
+fi
 local pname="${node_tag}-VLESS-${l}-443"
-echo "vless://${uuid}@${d}:443?encryption=none&security=tls&sni=${argo_sni}&type=ws&host=${argo_host}&path=%2F${urlpath_vless}%3Fed%3D2048#${pname}" >> /opt/allinone_quick/nodes.txt
+echo "vless://${uuid}@${d_uri}:443?encryption=none&security=tls&sni=${argo_sni}&type=ws&host=${argo_host}&path=%2F${urlpath_vless}%3Fed%3D2048#${pname}" >> /opt/allinone_quick/nodes.txt
 proxy_names+=("$pname")
 cat >> /opt/allinone_quick/clash.yaml <<EOF
   - name: "${pname}"
     type: vless
-    server: ${d}
+    server: "${d}"
     port: 443
     uuid: ${uuid}
     cipher: auto
@@ -2409,13 +2528,17 @@ if ! is_protocol_disabled argo_trojan && [ -n "$argo_host" ]; then
 for idx in "${!argo_domains[@]}"; do
 local d="${argo_domains[$idx]}"
 local l="${argo_labels[$idx]}"
+local d_uri="$d"
+if [[ "$d" == *:* && "$d" != \[* ]]; then
+d_uri="[$d]"
+fi
 local pname="${node_tag}-Trojan-${l}-443"
-echo "trojan://${uuid}@${d}:443?security=tls&sni=${argo_sni}&type=ws&host=${argo_host}&path=%2F${urlpath_trojan}%3Fed%3D2048#${pname}" >> /opt/allinone_quick/nodes.txt
+echo "trojan://${uuid}@${d_uri}:443?security=tls&sni=${argo_sni}&type=ws&host=${argo_host}&path=%2F${urlpath_trojan}%3Fed%3D2048#${pname}" >> /opt/allinone_quick/nodes.txt
 proxy_names+=("$pname")
 cat >> /opt/allinone_quick/clash.yaml <<EOF
   - name: "${pname}"
     type: trojan
-    server: ${d}
+    server: "${d}"
     port: 443
     password: ${uuid}
     udp: true
@@ -3297,6 +3420,231 @@ fi
 done
 return 1
 }
+function feature_custom_opt_targets() {
+local targets_file="/opt/allinone_quick/opt_targets.conf"
+while true; do
+clear
+ui_rule "$CYAN" 64
+ui_title "自定义优选域名及IP"
+ui_rule "$CYAN" 64
+if ! require_installed; then return; fi
+ensure_opt_targets_file
+local -a entry_lines=()
+local raw_line=""
+while IFS= read -r raw_line; do
+[ -n "$raw_line" ] && entry_lines+=("$raw_line")
+done < "$targets_file"
+echo -e "当前优选目标（每项生成 Argo VLESS/Trojan 优选节点各 1 个）:"
+if [ ${#entry_lines[@]} -eq 0 ]; then
+echo -e "  ${YELLOW}（列表为空，仅生成默认 Argo 节点）${NC}"
+else
+local show_idx=0
+local show_line="" show_type="" show_rest="" show_val="" show_label="" type_cn=""
+for show_line in "${entry_lines[@]}"; do
+show_idx=$((show_idx+1))
+show_type="${show_line%%|*}"
+show_rest="${show_line#*|}"
+show_val="${show_rest%%|*}"
+show_label="${show_rest#*|}"
+[ "$show_label" == "$show_rest" ] && show_label=""
+if [ "$show_type" == "ip" ]; then type_cn="IP  "; else type_cn="域名"; fi
+echo -e "  $(printf '%2d' "$show_idx"). [${type_cn}] ${GREEN}${show_val}${NC}  ${DIM}显示名: ${show_label}${NC}"
+done
+fi
+ui_rule "$CYAN" 64
+echo -e "  ${GREEN}a${NC}. 添加优选域名"
+echo -e "  ${GREEN}b${NC}. 添加优选IP"
+echo -e "  ${GREEN}m${NC}. 修改某一项（按编号）"
+echo -e "  ${GREEN}d${NC}. 删除某一项（按编号）"
+echo -e "  ${GREEN}r${NC}. 恢复默认列表"
+echo -e "  ${YELLOW}0${NC}. 返回主菜单"
+ui_rule "$CYAN" 64
+local act=""
+read -r -p "请输入选项 [0/a/b/m/d/r]: " act || { echo ""; return; }
+local changed=0
+case "$act" in
+0|"") return ;;
+a|b)
+local add_type="domain"
+local add_prompt="请输入优选域名（仅主机名，输入 0 取消）: "
+local add_suggest_prefix="优选"
+if [ "$act" == "b" ]; then
+add_type="ip"
+add_prompt="请输入优选 IP（IPv4/IPv6，输入 0 取消）: "
+add_suggest_prefix="优选IP-"
+fi
+local add_val="" add_label=""
+read -r -p "$add_prompt" add_val || { echo ""; continue; }
+add_val=$(printf '%s' "$add_val" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+if [ -z "$add_val" ] || [ "$add_val" == "0" ]; then
+echo -e "已取消。"
+sleep 0.4
+continue
+fi
+if [ "$add_type" == "ip" ]; then
+if ! is_valid_ip_addr "$add_val"; then
+echo -e "${RED}IP 格式无效。${NC}"
+pause_any_key
+continue
+fi
+else
+if ! is_valid_opt_domain "$add_val"; then
+echo -e "${RED}域名格式无效（仅填写主机名，不要包含协议/路径/空格）。${NC}"
+pause_any_key
+continue
+fi
+fi
+if awk -F'|' -v v="$add_val" '$2==v{found=1} END{exit !found}' "$targets_file" 2>/dev/null; then
+echo -e "${YELLOW}该地址已在列表中，无需重复添加。${NC}"
+pause_any_key
+continue
+fi
+local add_suggested="${add_suggest_prefix}${add_val}"
+read -r -p "显示名称（留空自动生成: ${add_suggested}）: " add_label || add_label=""
+add_label=$(normalize_opt_label "$add_label")
+[ -z "$add_label" ] && add_label="$add_suggested"
+printf '%s|%s|%s\n' "$add_type" "$add_val" "$add_label" >> "$targets_file"
+echo -e "${GREEN}已添加: [${add_type}] ${add_val} (${add_label})${NC}"
+changed=1
+;;
+m)
+if [ ${#entry_lines[@]} -eq 0 ]; then
+echo -e "${YELLOW}列表为空，无可修改项。${NC}"
+pause_any_key
+continue
+fi
+local m_idx=""
+read -r -p "请输入要修改的编号 [1-${#entry_lines[@]}]（输入 0 取消）: " m_idx || { echo ""; continue; }
+m_idx=$(printf '%s' "$m_idx" | tr -d ' \r\n')
+if [ -z "$m_idx" ] || [ "$m_idx" == "0" ]; then
+echo -e "已取消。"
+sleep 0.4
+continue
+fi
+if ! [[ "$m_idx" =~ ^[0-9]+$ ]] || [ "$m_idx" -lt 1 ] || [ "$m_idx" -gt ${#entry_lines[@]} ]; then
+echo -e "${RED}无效编号。${NC}"
+pause_any_key
+continue
+fi
+local m_line="${entry_lines[$((m_idx-1))]}"
+local m_type="${m_line%%|*}"
+local m_rest="${m_line#*|}"
+local m_val="${m_rest%%|*}"
+local m_label="${m_rest#*|}"
+[ "$m_label" == "$m_rest" ] && m_label=""
+local m_old_val="$m_val"
+local m_new_val="" m_new_label=""
+read -r -p "当前为 [${m_type}] ${m_val}，输入新的值（留空保持不变，输入 0 取消）: " m_new_val || { echo ""; continue; }
+m_new_val=$(printf '%s' "$m_new_val" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
+if [ "$m_new_val" == "0" ]; then
+echo -e "已取消。"
+sleep 0.4
+continue
+fi
+if [ -n "$m_new_val" ]; then
+if [ "$m_type" == "ip" ]; then
+if ! is_valid_ip_addr "$m_new_val"; then
+echo -e "${RED}IP 格式无效。${NC}"
+pause_any_key
+continue
+fi
+else
+if ! is_valid_opt_domain "$m_new_val"; then
+echo -e "${RED}域名格式无效（仅填写主机名，不要包含协议/路径/空格）。${NC}"
+pause_any_key
+continue
+fi
+fi
+if [ "$m_new_val" != "$m_val" ] && awk -F'|' -v v="$m_new_val" '$2==v{found=1} END{exit !found}' "$targets_file" 2>/dev/null; then
+echo -e "${YELLOW}该地址已在列表中，无法重复修改。${NC}"
+pause_any_key
+continue
+fi
+m_val="$m_new_val"
+fi
+read -r -p "当前显示名为 ${m_label}，输入新的显示名（留空保持不变）: " m_new_label || m_new_label=""
+m_new_label=$(normalize_opt_label "$m_new_label")
+if [ -n "$m_new_label" ]; then
+m_label="$m_new_label"
+elif [ -n "$m_new_val" ]; then
+local m_old_default="" m_new_default=""
+if [ "$m_type" == "ip" ]; then
+m_old_default="优选IP-${m_old_val}"
+m_new_default="优选IP-${m_val}"
+else
+m_old_default="优选${m_old_val}"
+m_new_default="优选${m_val}"
+fi
+if [ "$m_label" == "$m_old_default" ]; then
+m_label="$m_new_default"
+fi
+fi
+local m_new_line="${m_type}|${m_val}|${m_label}"
+local tmp_file="/tmp/allinone_opt.$$"
+if awk -v n="$m_idx" -v repl="$m_new_line" 'NF{count++; if(count==n){print repl; next}} {print}' "$targets_file" > "$tmp_file" 2>/dev/null; then
+mv -f "$tmp_file" "$targets_file" 2>/dev/null || true
+fi
+rm -f "$tmp_file"
+echo -e "${GREEN}已修改第 ${m_idx} 项为: [${m_type}] ${m_val} (${m_label})${NC}"
+changed=1
+;;
+d)
+if [ ${#entry_lines[@]} -eq 0 ]; then
+echo -e "${YELLOW}列表为空，无可删除项。${NC}"
+pause_any_key
+continue
+fi
+local d_idx=""
+read -r -p "请输入要删除的编号 [1-${#entry_lines[@]}]（输入 0 取消）: " d_idx || { echo ""; continue; }
+d_idx=$(printf '%s' "$d_idx" | tr -d ' \r\n')
+if [ -z "$d_idx" ] || [ "$d_idx" == "0" ]; then
+echo -e "已取消。"
+sleep 0.4
+continue
+fi
+if ! [[ "$d_idx" =~ ^[0-9]+$ ]] || [ "$d_idx" -lt 1 ] || [ "$d_idx" -gt ${#entry_lines[@]} ]; then
+echo -e "${RED}无效编号。${NC}"
+pause_any_key
+continue
+fi
+local d_line="${entry_lines[$((d_idx-1))]}"
+local d_type="${d_line%%|*}"
+local d_rest="${d_line#*|}"
+local d_val="${d_rest%%|*}"
+local tmp_file="/tmp/allinone_opt.$$"
+if awk -v n="$d_idx" 'NF{count++; if(count==n){next}} {print}' "$targets_file" > "$tmp_file" 2>/dev/null; then
+mv -f "$tmp_file" "$targets_file" 2>/dev/null || true
+fi
+rm -f "$tmp_file"
+echo -e "${GREEN}已删除第 ${d_idx} 项: [${d_type}] ${d_val}${NC}"
+changed=1
+;;
+r)
+cat > "$targets_file" <<'EOF'
+domain|cf.090227.xyz|优选cf.090227
+domain|cloudflare.182682.xyz|优选182682
+domain|saas.sin.fan|优选saas.sin.fan
+domain|cf.877774.xyz|优选877774
+domain|skk.moe|优选skk.moe
+EOF
+echo -e "${GREEN}已恢复默认优选域名列表（优选 IP 已清空）。${NC}"
+changed=1
+;;
+*)
+echo -e "${RED}无效选项，请重新输入！${NC}"
+sleep 1
+continue
+;;
+esac
+if [ "$changed" -eq 1 ]; then
+load_installed_state >/dev/null 2>&1 || true
+collect_runtime_status
+render_nodes_and_outputs
+echo -e "${GREEN}节点列表、v2ray.txt 与订阅文件已重新生成（未重启代理服务）。${NC}"
+pause_any_key
+fi
+done
+}
 function feature_change_node_tag() {
 clear
 ui_rule "$CYAN" 64
@@ -3306,11 +3654,13 @@ if ! require_installed; then return; fi
 load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
 local cur_display=""
 cur_display=$(printf '%s' "$node_tag" | sed -e 's/%20/ /g' -e 's/%2C/,/g')
+local default_host_display=""
+default_host_display=$(get_hostname_display)
 echo -e "当前节点前缀 : ${GREEN}${cur_display}${NC} (${node_tag_source:-未知})"
 echo -e "${YELLOW}仅影响节点名称与订阅中的节点显示，不会重启代理服务；修改后需要重新导入订阅（主菜单 2 查看最新链接）。${NC}"
-echo -e "${GREEN}输入 auto 可恢复自动获取机房归属 (ISP-City-CC) 作为前缀${NC}"
+echo -e "${GREEN}输入 auto 可使用本机主机名 (${default_host_display}) 作为前缀${NC}"
 local new_tag_input=""
-read -r -p "请输入新的节点前缀（输入 auto 自动获取，留空/0 取消）: " new_tag_input || { echo ""; return; }
+read -r -p "请输入新的节点前缀（输入 auto 使用本机主机名，留空/0 取消）: " new_tag_input || { echo ""; return; }
 new_tag_input=$(printf '%s' "$new_tag_input" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
 if [ -z "$new_tag_input" ] || [ "$new_tag_input" == "0" ]; then
 echo -e "已取消。"
@@ -3327,15 +3677,8 @@ esac
 local new_tag_lower=""
 new_tag_lower=$(printf '%s' "$new_tag_input" | tr 'A-Z' 'a-z')
 if [ "$new_tag_lower" == "auto" ]; then
-local isp=""
-isp=$(curl -${ips} -s --connect-timeout 3 https://speed.cloudflare.com/meta 2>/dev/null | awk -F\" '{print $26"-"$18"-"$30}' | sed -e 's/ /_/g')
-node_tag=$(echo "$isp" | sed -e 's/_/%20/g' -e 's/,/%2C/g')
-if [[ -z "$node_tag" || "$node_tag" == "--" || "$node_tag" == "-" ]]; then
-node_tag="Allinone_Node"
-node_tag_source="自动获取失败，使用默认前缀"
-else
-node_tag_source="自动获取机房归属"
-fi
+node_tag=$(get_default_node_tag)
+node_tag_source="本机主机名"
 else
 node_tag=$(printf '%s' "$new_tag_input" | sed -e 's/ /%20/g' -e 's/,/%2C/g')
 node_tag_source="手动输入"
@@ -4673,7 +5016,7 @@ echo ""
 local server_ip=""
 local server_ipv6=""
 local ips=4
-local opt_domains=("cf.090227.xyz" "cloudflare.182682.xyz" "saas.sin.fan" "cf.877774.xyz" "skk.moe")
+local opt_preview_host=""
 collect_occupied_other_ports
 select_vps_mode
 echo -e "${YELLOW}请选择 Argo 隧道模式：${NC}"
@@ -4784,6 +5127,7 @@ echo -e "${YELLOW}正在探测服务器双栈公网 IP...${NC}"
 server_ip=$(get_server_ip)
 server_ipv6=$(get_server_ipv6)
 ips=$(get_cloudflared_edge_version "$server_ip" "$server_ipv6")
+opt_preview_host=$(get_opt_preview_host)
 if [ "$VPS_MODE" == "2" ]; then
 ip_choice=2
 echo -e "${YELLOW}NAT VPS 模式：直连节点将只使用 IPv6 (${server_ipv6:-未检测到})，TCP/UDP 直连协议不占用 IPv4 端口${NC}"
@@ -4793,7 +5137,7 @@ echo -e "  1. ${GREEN}IPv4 优先${NC} (${server_ip:-未检测到})"
 echo -e "  2. ${GREEN}IPv6 优先${NC} (${server_ipv6:-未检测到})"
 if [ -n "$server_ip" ] && [ -n "$server_ipv6" ]; then
 echo -e "  3. ${GREEN}双栈 v4+v6${NC} (同时生成 IPv4 与 IPv6 两套直连节点: ${server_ip} + ${server_ipv6})"
-echo -e "  4. ${GREEN}优选域名${NC} (自建域名在本地可能被污染时使用，Argo 节点 Host/SNI 改走 ${opt_domains[0]})"
+echo -e "  4. ${GREEN}优选域名${NC} (自建域名在本地可能被污染时使用，Argo 节点 Host/SNI 改走 ${opt_preview_host})"
 read -p "请输入选项 [1-4，默认 2]: " ip_choice || { echo ""; return; }
 ip_choice=${ip_choice:-2}
 case "$ip_choice" in
@@ -4801,7 +5145,7 @@ case "$ip_choice" in
 *) echo -e "${RED}无效选项，按 IPv6 优先继续。${NC}"; ip_choice=2 ;;
 esac
 else
-echo -e "  3. ${GREEN}优选域名${NC} (自建域名在本地可能被污染时使用，Argo 节点 Host/SNI 改走 ${opt_domains[0]})"
+echo -e "  3. ${GREEN}优选域名${NC} (自建域名在本地可能被污染时使用，Argo 节点 Host/SNI 改走 ${opt_preview_host})"
 read -p "请输入选项 [1-3，默认 2]: " ip_choice || { echo ""; return; }
 ip_choice=${ip_choice:-2}
 case "$ip_choice" in
@@ -4814,8 +5158,10 @@ fi
 fi
 fi
 echo -e "\n${YELLOW}=== 自定义节点命名 ===${NC}"
-echo -e "${GREEN}留空则自动使用机房归属 (ISP-City-CC) 作为节点前缀${NC}"
-read -p "请输入自定义节点名称前缀 (留空 = 自动获取): " custom_tag || { echo ""; return; }
+local default_host_display=""
+default_host_display=$(get_hostname_display)
+echo -e "${GREEN}留空则自动使用本机主机名 (${default_host_display}) 作为节点前缀${NC}"
+read -p "请输入自定义节点名称前缀 (留空 = 使用本机主机名): " custom_tag || { echo ""; return; }
 collect_occupied_other_ports
 show_progress 1 "正在检查端口占用并预分配安装端口..."
 local preflight_base=""
@@ -5281,18 +5627,11 @@ if [ -n "$custom_tag" ]; then
 node_tag=$(echo "$custom_tag" | sed -e 's/ /%20/g' -e 's/,/%2C/g')
 node_tag_source="手动输入"
 else
-local isp
-isp=$(curl -${ips} -s --connect-timeout 3 https://speed.cloudflare.com/meta 2>/dev/null | awk -F\" '{print $26"-"$18"-"$30}' | sed -e 's/ /_/g')
-node_tag=$(echo "$isp" | sed -e 's/_/%20/g' -e 's/,/%2C/g')
-if [[ -z "$node_tag" || "$node_tag" == "--" || "$node_tag" == "-" ]]; then
-node_tag="Allinone_Node"
-node_tag_source="自动获取失败，使用默认前缀"
-else
-node_tag_source="自动获取机房归属"
-fi
+node_tag=$(get_default_node_tag)
+node_tag_source="本机主机名"
 fi
 if ! ensure_aio_shortcut; then
-echo -e "${YELLOW}提示：未能自动创建快速启动命令 aio（不影响代理服务），可稍后执行菜单 12 更新脚本重试。${NC}"
+echo -e "${YELLOW}提示：未能自动创建快速启动命令 aio（不影响代理服务），可稍后执行菜单 13 更新脚本重试。${NC}"
 fi
 render_nodes_and_outputs
 setup_boot_autostart || true
@@ -5672,23 +6011,24 @@ ui_item "5" "修改单个协议端口" "单独调整指定协议端口"
 ui_item "6" "更换UUID/密码/订阅路径端口" "轮换凭据、路径与订阅设置"
 ui_item "7" "更新内核" "更新各协议服务端程序"
 ui_item "8" "协议管理(删除/恢复某个协议)" "按需停用或恢复单个协议"
-ui_item "9" "修改节点前缀" "自定义或自动获取节点名称前缀"
+ui_item "9" "修改节点前缀" "自定义或使用本机主机名作为节点前缀"
+ui_item "10" "自定义优选域名及IP" "添加/修改/删除优选域名与优选IP"
 echo ""
 ui_section "运维与更新"
-ui_item "10" "查看运行日志" "日志、进程、端口与自启状态"
-ui_item "11" "BBR加速(开启/关闭/查看)" "TCP 拥塞控制与内核调优"
+ui_item "11" "查看运行日志" "日志、进程、端口与自启状态"
+ui_item "12" "BBR加速(开启/关闭/查看)" "TCP 拥塞控制与内核调优"
 if [ "$has_script_update" -eq 1 ]; then
-echo -e "   ${CYAN}${BOLD}12${NC}  ${GREEN}更新脚本${NC}  ${RED}·${NC} ${GREEN}可更新版本${remote_script_version}${NC}"
+echo -e "   ${CYAN}${BOLD}13${NC}  ${GREEN}更新脚本${NC}  ${RED}·${NC} ${GREEN}可更新版本${remote_script_version}${NC}"
 else
-ui_item "12" "更新脚本" "从 GitHub 同步最新版本"
+ui_item "13" "更新脚本" "从 GitHub 同步最新版本"
 fi
-ui_item "13" "完全卸载" "停止并清理全部组件与自启"
+ui_item "14" "完全卸载" "停止并清理全部组件与自启"
 echo ""
 ui_rule "$CYAN" 64
 ui_item "0" "退出脚本" "保持后台服务继续运行" "$YELLOW"
 ui_rule "$CYAN" 64
 echo ""
-echo -ne "  ${CYAN}${BOLD}➜${NC} 请输入选项 [0-13]: "
+echo -ne "  ${CYAN}${BOLD}➜${NC} 请输入选项 [0-14]: "
 read -r menu_choice || { echo ""; exit 0; }
 case "$menu_choice" in
 1) quicktunnel_all_in_one ;;
@@ -5700,10 +6040,11 @@ case "$menu_choice" in
 7) feature_update_kernels ;;
 8) feature_protocol_management ;;
 9) feature_change_node_tag ;;
-10) feature_view_logs ;;
-11) feature_bbr_menu ;;
-12) feature_update_script ;;
-13)
+10) feature_custom_opt_targets ;;
+11) feature_view_logs ;;
+12) feature_bbr_menu ;;
+13) feature_update_script ;;
+14)
 uninstall_all
 pause_any_key
 ;;
