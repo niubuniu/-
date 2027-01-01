@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010030"
+SCRIPT_VERSION="202701010021"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -5580,8 +5580,7 @@ ui_section "运维与更新"
 ui_item "9" "查看运行日志" "日志、进程、端口与自启状态"
 ui_item "10" "BBR加速(开启/关闭/查看)" "TCP 拥塞控制与内核调优"
 if [ "$has_script_update" -eq 1 ]; then
-ui_item "11" "更新脚本" "从 GitHub 同步最新版本" "$YELLOW"
-echo -e "        ${YELLOW}${BOLD}⬆ 最新版本 ${remote_script_version}${NC}  ${RED}${BOLD}[可更新]${NC}"
+echo -e "   ${YELLOW}${BOLD}11${NC}  ${YELLOW}更新脚本${NC}  ${YELLOW}· 可更新版本${remote_script_version}${NC}"
 else
 ui_item "11" "更新脚本" "从 GitHub 同步最新版本"
 fi

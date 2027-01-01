@@ -22,7 +22,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs
 | `8` | 协议管理(删除/恢复某个协议) | 停用 / 恢复指定协议，自动同步 sing-box 入站、独立服务、节点链接、订阅与重启项；状态持久化到 `DISABLED_PROTOCOLS` |
 | `9` | 查看运行日志 | 查看各服务日志（含 `autostart.log` 汇总）、服务进程与端口监听状态、订阅文件状态、开机自启状态 |
 | `10` | BBR加速(开启/关闭/查看) | 开启（BBR + fq + 4K 调优）、关闭（切回 `cubic + fq_codel` 并更新持久化文件）、查看当前 sysctl 状态 |
-| `11` | 更新脚本 | 从 `https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh` 获取最新脚本（直连失败自动切换 9 个公用 GitHub 代理），校验 shebang、`bash -n` 语法与 12 位版本号；显示新旧版本差异提示（远程版本更低或相同时需确认覆盖），备份旧脚本为 `.bak` 后原子替换并重新载入新版本主菜单；主菜单会自动检测 GitHub 版本，远程版本更高时在菜单 `11` 下方醒目显示“⬆ 最新版本 …”提示 |
+| `11` | 更新脚本 | 从 `https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh` 获取最新脚本（直连失败自动切换 9 个公用 GitHub 代理），校验 shebang、`bash -n` 语法与 12 位版本号；显示新旧版本差异提示（远程版本更低或相同时需确认覆盖），备份旧脚本为 `.bak` 后原子替换并重新载入新版本主菜单；主菜单会自动检测 GitHub 版本，远程版本更高时菜单 `11` 整行黄色并在同一行显示“可更新版本202701010020”提示 |
 | `12` | 完全卸载 | 停止全部进程并清理 `/opt/suoha_quick`、订阅目录、端口记录、调优文件、cloudflared 配置、开机自启入口等 |
 | `0` | 退出脚本 | 退出交互菜单（不停止已运行服务） |
 
