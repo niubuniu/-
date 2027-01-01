@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010010"
+SCRIPT_VERSION="202701010020"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then

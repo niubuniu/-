@@ -1,22 +1,10 @@
 ## 一键运行命令
 
-登录 VPS 终端（支持 root 用户），推荐使用不依赖 bash 进程替换的兼容写法（在 `sh`/`dash` 下也可执行）。首次运行会同时把最新脚本保存为 `/usr/local/bin/suoha`，之后直接输入 `suoha` 即可：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh -o /usr/local/bin/suoha && chmod +x /usr/local/bin/suoha && /usr/local/bin/suoha
-```
-
-如果当前终端确认是 bash 或 zsh，也可以使用原来的进程替换写法：
-
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh)
 ```
 
-> 在 `sh`/`dash` 下执行 `bash <(...)` 会报 `sh: ... Syntax error: "(" unexpected`：这是当前登录 shell 在解析进程替换 `<(...)` 时失败，并非 `sh.sh` 脚本语法错误。若只需要临时运行而不保存到 `/usr/local/bin`，可改用：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh -o /tmp/suoha.sh && bash /tmp/suoha.sh
-```
+---
 
 ## 主菜单与管理功能
 
