@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010001"
+SCRIPT_VERSION="202701010002"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -34,6 +34,9 @@ GREEN='\033[0;32m'
 CYAN='\033[0;36m'
 YELLOW='\033[1;33m'
 RED='\033[0;31m'
+BOLD='\033[1m'
+DIM='\033[2m'
+WHITE='\033[1;37m'
 NC='\033[0m'
 function show_progress() {
 local pct=$1
@@ -62,14 +65,48 @@ read -r _pause_key 2>/dev/null || true
 fi
 echo ""
 }
+function ui_rule() {
+local color="${1:-$CYAN}"
+local width="${2:-64}"
+local left="${3:-}"
+local inner=$((width - ${#left}))
+if [ "$inner" -lt 1 ]; then
+inner=1
+fi
+local line=""
+printf -v line '%*s' "$inner" ''
+line="${line// /─}"
+echo -e "  ${color}${left}${line}${NC}"
+}
+function ui_section() {
+local title="$1"
+echo -e "  ${CYAN}${BOLD}▸ ${title}${NC}"
+}
+function ui_title() {
+local title="$1"
+echo -e "  ${CYAN}${BOLD}◆${NC}  ${WHITE}${BOLD}${title}${NC}"
+}
+function ui_item() {
+local num="$1"
+local label="$2"
+local desc="${3:-}"
+local style="${4:-$GREEN}"
+local num_pad=""
+printf -v num_pad '%2s' "$num"
+if [ -n "$desc" ]; then
+echo -e "   ${CYAN}${BOLD}${num_pad}${NC}  ${style}${label}${NC}  ${DIM}· ${desc}${NC}"
+else
+echo -e "   ${CYAN}${BOLD}${num_pad}${NC}  ${style}${label}${NC}"
+fi
+}
 function select_vps_mode() {
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   一键全协议梭哈部署 - 请选择服务器类型${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "一键全协议梭哈部署 - 请选择服务器类型"
+ui_rule "$CYAN" 64
 echo -e "  1. ${GREEN}独立IP VPS${NC} (有公网入站端口，自动分配直连端口段)"
 echo -e "  2. ${GREEN}NAT VPS${NC}    (无公网入站端口，仅保留 Argo + IPv6 节点，手动填写可用端口用于订阅)"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
 read -p "请输入选项 [1-2，默认 1]: " mode_choice || { echo ""; return; }
 mode_choice=${mode_choice:-1}
 if [ "$mode_choice" == "2" ]; then
@@ -745,7 +782,8 @@ cat /opt/suoha_quick/v2ray.txt
 else
 echo -e "${RED}未找到节点配置文件，请先执行安装！${NC}"
 fi
-echo -e "\n${CYAN}==================================================================${NC}"
+echo ""
+ui_rule "$CYAN" 64
 pause_any_key
 }
 function is_protocol_disabled() {
@@ -2719,7 +2757,7 @@ function remove_boot_cron_hook() {
 if command -v crontab >/dev/null 2>&1; then
 local ct=""
 ct=$(crontab -l 2>/dev/null || true)
-if [ -n "$ct" ] && printf '%s\n' "$ct" | grep -qF 'suoha_quick/boot_start.sh'; then
+if [ -n "$ct" ] && printf '%s\n' "$ct" | grep -qE 'suoha_quick/boot_start\.sh|# suoha-proxy-autostart'; then
 printf '%s\n' "$ct" | grep -vF 'suoha_quick/boot_start.sh' | grep -vF '# suoha-proxy-autostart' | crontab - >/dev/null 2>&1 || true
 fi
 fi
@@ -3119,9 +3157,9 @@ return 1
 }
 function feature_change_all_ports() {
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   更换全部代理端口（直连端口段 + Argo 本地入口组）${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "更换全部代理端口（直连端口段 + Argo 本地入口组）"
+ui_rule "$CYAN" 64
 if ! require_installed; then return; fi
 load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
 echo -e "当前直连端口段 : ${port_reality} - ${port_sudoku}"
@@ -3206,9 +3244,9 @@ pause_any_key
 }
 function feature_change_single_port() {
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   修改单个协议端口${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "修改单个协议端口"
+ui_rule "$CYAN" 64
 if ! require_installed; then return; fi
 load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
 echo -e "可选端口列表:"
@@ -3449,9 +3487,9 @@ local dir="/opt/suoha_quick"
 local choice="" confirm=""
 while true; do
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   更换 UUID / 密码 / 订阅路径端口${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "更换 UUID / 密码 / 订阅路径端口"
+ui_rule "$CYAN" 64
 load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
 echo -e "当前订阅端口: ${GREEN}${sub_port}${NC} | 当前随机安全路径: ${GREEN}/${sub_token}${NC}"
 echo -e "请选择要单独更换的凭证（也可一次全部更换）："
@@ -3465,7 +3503,7 @@ echo -e "  7. ${GREEN}订阅随机安全路径${NC}（订阅 URL 的 /<token> �
 echo -e "  8. ${GREEN}本机订阅端口${NC}（${sub_port}）"
 echo -e "  9. ${YELLOW}更换全部凭证${NC}（同时轮换以上 1-8 全部，含订阅端口与随机安全路径）"
 echo -e "  0. ${YELLOW}返回主菜单${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
 read -p "请输入选项 [0-9]: " choice || { echo ""; return; }
 case "$choice" in
 0|"") return ;;
@@ -3647,9 +3685,9 @@ return 0
 }
 function feature_update_script() {
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   更新脚本${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "更新脚本"
+ui_rule "$CYAN" 64
 echo -e "当前版本: ${SCRIPT_VERSION}"
 echo -e "更新源  : ${SCRIPT_UPDATE_URL}"
 show_progress 15 "正在获取最新脚本..."
@@ -3829,14 +3867,14 @@ fi
 function feature_bbr_menu() {
 while true; do
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   BBR 加速（开启 / 关闭 / 查看）${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "BBR 加速（开启 / 关闭 / 查看）"
+ui_rule "$CYAN" 64
 echo -e "  1. ${GREEN}开启 BBR + 4K 网络调优${NC}"
 echo -e "  2. ${GREEN}关闭 BBR（切换为 cubic + fq_codel）${NC}"
 echo -e "  3. ${GREEN}查看当前 BBR / 网络状态${NC}"
 echo -e "  0. ${YELLOW}返回主菜单${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
 local bc=""
 read -p "请输入选项 [0-3]: " bc || { echo ""; return; }
 case "$bc" in
@@ -3844,9 +3882,9 @@ case "$bc" in
 2) feature_bbr_disable ;;
 3)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   BBR / 网络状态查看${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "BBR / 网络状态查看"
+ui_rule "$CYAN" 64
 feature_bbr_status
 pause_any_key
 ;;
@@ -3857,9 +3895,9 @@ done
 }
 function feature_update_kernels() {
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   更新内核 / 服务端组件${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "更新内核 / 服务端组件"
+ui_rule "$CYAN" 64
 if ! require_installed; then return; fi
 local choice=""
 echo -e "  1. ${GREEN}更新全部内核${NC} (sing-box / cloudflared / Snell / Juicity / Brook / Mita / Sudoku)"
@@ -4163,9 +4201,9 @@ esac
 function feature_view_logs() {
 while true; do
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   查看运行日志与服务状态${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "查看运行日志与服务状态"
+ui_rule "$CYAN" 64
 echo -e "  1. 全部日志汇总 (最后 20 行)"
 echo -e "  2. Sing-box 日志"
 echo -e "  3. Cloudflared / Argo 日志"
@@ -4176,79 +4214,79 @@ echo -e "  7. Mieru (mita) 日志"
 echo -e "  8. Sudoku 日志"
 echo -e "  9. 服务与端口运行状态"
 echo -e "  0. ${YELLOW}返回主菜单${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
 local lc=""
 read -p "请输入选项 [0-9]: " lc || { echo ""; return; }
 case "$lc" in
 1)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   全部日志汇总${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "全部日志汇总"
+ui_rule "$CYAN" 64
 show_all_logs_summary
 pause_any_key
 ;;
 2)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   Sing-box 日志${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "Sing-box 日志"
+ui_rule "$CYAN" 64
 print_log_tail "/opt/suoha_quick/singbox.log" 100
 pause_any_key
 ;;
 3)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   Cloudflared / Argo 日志${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "Cloudflared / Argo 日志"
+ui_rule "$CYAN" 64
 show_cloudflared_logs
 pause_any_key
 ;;
 4)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   Snell 日志${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "Snell 日志"
+ui_rule "$CYAN" 64
 print_log_tail "/opt/suoha_quick/snell.log" 80
 pause_any_key
 ;;
 5)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   Juicity 日志${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "Juicity 日志"
+ui_rule "$CYAN" 64
 print_log_tail "/opt/suoha_quick/juicity.log" 80
 pause_any_key
 ;;
 6)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   Brook 日志${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "Brook 日志"
+ui_rule "$CYAN" 64
 print_log_tail "/opt/suoha_quick/brook.log" 80
 pause_any_key
 ;;
 7)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   Mieru (mita) 日志${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "Mieru (mita) 日志"
+ui_rule "$CYAN" 64
 show_mita_logs
 pause_any_key
 ;;
 8)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   Sudoku 日志${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "Sudoku 日志"
+ui_rule "$CYAN" 64
 print_log_tail "/opt/suoha_quick/sudoku.log" 80
 pause_any_key
 ;;
 9)
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   服务与端口运行状态${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "服务与端口运行状态"
+ui_rule "$CYAN" 64
 show_configured_service_status
 pause_any_key
 ;;
@@ -4318,17 +4356,17 @@ esac
 }
 function feature_protocol_management() {
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   协议管理（删除 / 恢复某个协议）${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "协议管理（删除 / 恢复某个协议）"
+ui_rule "$CYAN" 64
 if ! require_installed; then return; fi
 load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
 local ids=(argo_vless argo_trojan reality reality_grpc anytls naive hy2 tuic ss snell juicity brook mieru sudoku)
 while true; do
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   协议管理（删除 / 恢复某个协议）${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "协议管理（删除 / 恢复某个协议）"
+ui_rule "$CYAN" 64
 load_installed_state || { echo -e "${RED}读取已安装配置失败。${NC}"; pause_any_key; return; }
 echo -e "已停用协议: ${YELLOW}${DISABLED_PROTOCOLS:-无}${NC}"
 echo -e "选择已启用协议 = 删除(停用)，选择已停用协议 = 恢复(启用)"
@@ -4349,7 +4387,7 @@ fi
 echo -e "  $(printf '%2d' "$i"). ${name}  ${status}  ${extra}"
 done
 echo -e "   0. ${YELLOW}返回主菜单${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
 local choice=""
 read -p "请输入协议编号进行 删除/恢复 [0-14]: " choice || { echo ""; return; }
 if [ -z "$choice" ] || [ "$choice" == "0" ]; then
@@ -4392,10 +4430,11 @@ done
 }
 function quicktunnel_all_in_one() {
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   一键全协议梭哈部署启动中 (14协议全栈 + 0-RTT + ECH + 4K内核调优)${NC}"
-echo -e "${GREEN}   Sing-box主力 + 单Argo双路径 + Snell双栈 + SS-IPv6${NC}"
-echo -e "${CYAN}==================================================================${NC}\n"
+ui_rule "$CYAN" 64
+ui_title "一键全协议梭哈部署启动中 (14协议全栈 + 0-RTT + ECH + 4K内核调优)"
+echo -e "  ${DIM}Sing-box主力 + 单Argo双路径 + Snell双栈 + SS-IPv6${NC}"
+ui_rule "$CYAN" 64
+echo ""
 collect_occupied_other_ports
 select_vps_mode
 echo -e "${YELLOW}请选择 Argo 隧道模式：${NC}"
@@ -4963,7 +5002,9 @@ sleep 1
 fi
 done
 fi
-echo -e "\n\n${CYAN}==================================================================${NC}"
+echo ""
+echo ""
+ui_rule "$CYAN" 64
 if [ "$VPS_MODE" == "2" ]; then
 ip_choice=2
 echo -e "${YELLOW}NAT VPS 模式：直连节点将只使用 IPv6 (${server_ipv6:-未检测到})，TCP/UDP 直连协议不占用 IPv4 端口${NC}"
@@ -5027,9 +5068,9 @@ function restart_all_services() {
 local quiet="${1:-0}"
 if [ "$quiet" != "1" ]; then
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   重启全部代理服务${NC}"
-echo -e "${CYAN}==================================================================${NC}"
+ui_rule "$CYAN" 64
+ui_title "重启全部代理服务"
+ui_rule "$CYAN" 64
 fi
 if [ ! -f /opt/suoha_quick/restart.env ]; then
 echo -e "${RED}未找到 /opt/suoha_quick/restart.env，请先执行一次「1. 安装/重装」。${NC}"
@@ -5278,27 +5319,60 @@ pause_any_key
 fi
 }
 function main_menu() {
+local auto_mode="" auto_text="" auto_clr="$YELLOW"
+local installed_text="" installed_clr="$YELLOW"
 while true; do
 clear
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "${GREEN}   一键全协议梭哈部署管理脚本 (14协议 + Sing-box + Argo)${NC}"
-echo -e "${CYAN}   脚本版本: ${SCRIPT_VERSION}${NC}"
-echo -e "${CYAN}==================================================================${NC}"
-echo -e "  1. ${GREEN}安装/重装${NC}"
-echo -e "  2. ${GREEN}查看节点及订阅${NC}"
-echo -e "  3. ${GREEN}重启全部代理服务${NC}"
-echo -e "  4. ${GREEN}更换全部代理端口${NC}"
-echo -e "  5. ${GREEN}修改单个协议端口${NC}"
-echo -e "  6. ${GREEN}更换UUID/密码/订阅路径端口${NC}"
-echo -e "  7. ${GREEN}更新内核${NC}"
-echo -e "  8. ${GREEN}协议管理(删除/恢复某个协议)${NC}"
-echo -e "  9. ${GREEN}查看运行日志${NC}"
-echo -e " 10. ${GREEN}BBR加速(开启/关闭/查看)${NC}"
-echo -e " 11. ${RED}完全卸载${NC}"
-echo -e " 12. ${GREEN}更新脚本${NC}"
-echo -e "  0. ${YELLOW}退出脚本${NC}"
-echo -e "${CYAN}==================================================================${NC}"
-read -p "请输入选项 [0-12]: " menu_choice || { echo ""; exit 0; }
+auto_mode=""
+auto_text="未配置"
+auto_clr="$YELLOW"
+if [ -f "/opt/suoha_quick/autostart.mode" ]; then
+auto_mode=$(tr -d ' \r\n' < "/opt/suoha_quick/autostart.mode" 2>/dev/null)
+case "$auto_mode" in
+systemd) auto_text="systemd 已启用"; auto_clr="$GREEN" ;;
+openrc) auto_text="OpenRC 已启用"; auto_clr="$GREEN" ;;
+cron) auto_text="cron 已启用"; auto_clr="$GREEN" ;;
+rc-local) auto_text="rc.local 已启用"; auto_clr="$GREEN" ;;
+*) auto_text="未配置"; auto_clr="$YELLOW" ;;
+esac
+fi
+installed_text="未安装"
+installed_clr="$YELLOW"
+if [ -f "/opt/suoha_quick/restart.env" ]; then
+installed_text="已安装"
+installed_clr="$GREEN"
+fi
+echo ""
+ui_rule "$CYAN" 64 "╭"
+echo -e "  ${CYAN}│${NC}  ${BOLD}${WHITE}梭哈全协议部署管理脚本${NC}  ${DIM}Suoha Proxy Suite${NC}"
+echo -e "  ${CYAN}│${NC}  ${DIM}14 协议 · Sing-box · Argo · 0-RTT 加速${NC}"
+ui_rule "$CYAN" 64 "╰"
+echo -e "   ${DIM}版本${NC} ${YELLOW}${SCRIPT_VERSION}${NC}    ${DIM}状态${NC} ${installed_clr}● ${installed_text}${NC}    ${DIM}开机自启${NC} ${auto_clr}● ${auto_text}${NC}"
+echo ""
+ui_rule "$CYAN" 64
+ui_section "部署与连接"
+ui_item "1" "安装/重装" "初始化或重装全部协议组件"
+ui_item "2" "查看节点及订阅" "查看节点链接、订阅地址与状态"
+ui_item "3" "重启全部代理服务" "按当前配置重新拉起全部服务"
+echo ""
+ui_section "端口与配置"
+ui_item "4" "更换全部代理端口" "重新分配直连端口段"
+ui_item "5" "修改单个协议端口" "单独调整指定协议端口"
+ui_item "6" "更换UUID/密码/订阅路径端口" "轮换凭据、路径与订阅设置"
+ui_item "7" "更新内核" "更新各协议服务端程序"
+ui_item "8" "协议管理(删除/恢复某个协议)" "按需停用或恢复单个协议"
+echo ""
+ui_section "运维与更新"
+ui_item "9" "查看运行日志" "日志、进程、端口与自启状态"
+ui_item "10" "BBR加速(开启/关闭/查看)" "TCP 拥塞控制与内核调优"
+ui_item "11" "完全卸载" "停止并清理全部组件与自启" "$RED"
+ui_item "12" "更新脚本" "从 GitHub 同步最新版本"
+echo ""
+ui_rule "$CYAN" 64
+ui_item "0" "退出脚本" "保持后台服务继续运行" "$YELLOW"
+ui_rule "$CYAN" 64
+echo ""
+read -r -p "  ${CYAN}${BOLD}➜${NC} 请输入选项 [0-12]: " menu_choice || { echo ""; exit 0; }
 case "$menu_choice" in
 1) quicktunnel_all_in_one ;;
 2) show_nodes_info ;;

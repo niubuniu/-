@@ -3,10 +3,12 @@
 登录 VPS 终端（支持 root 用户），执行以下命令即可启动交互菜单：
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/sh.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh)
 ```
 
 ## 主菜单与管理功能
+
+主菜单采用现代化分组卡片布局：顶部显示脚本标题与当前版本号，并实时显示安装状态（已安装 / 未安装）和开机自启状态（systemd / OpenRC / cron / rc.local / 未配置）；功能项按「部署与连接」「端口与配置」「运维与更新」分区展示，保留原有 `1–12` 与 `0` 的编号和顺序不变。
 
 | 菜单 | 功能 | 说明 |
 | --- | --- | --- |
@@ -18,10 +20,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs
 | `6` | 更换UUID/密码/订阅路径端口 | 二级菜单可按序号单独或全部轮换：UUID、通用密码、Shadowsocks IPv6 密码、Snell PSK、Reality 密钥/ShortID、派生路径/用户名、订阅随机安全路径（`7`）、本机订阅端口（`8`），`9` 为全部轮换 |
 | `7` | 更新内核 | 全部或单独更新 sing-box / cloudflared / Snell / Juicity / Brook / Mita / Sudoku，临时下载校验、保留 `.bak` 后原子替换并重启；GitHub 资源直连失败时自动切换公用 GitHub 代理重试，失败会显示 curl 退出码、HTTP 状态与原因，大文件中途断开可自动断点续传 |
 | `8` | 协议管理(删除/恢复某个协议) | 停用 / 恢复指定协议，自动同步 sing-box 入站、独立服务、节点链接、订阅与重启项；状态持久化到 `DISABLED_PROTOCOLS` |
-| `9` | 查看运行日志 | 查看各服务日志、日志汇总、服务进程与端口监听状态、订阅文件状态 |
+| `9` | 查看运行日志 | 查看各服务日志（含 `autostart.log` 汇总）、服务进程与端口监听状态、订阅文件状态、开机自启状态 |
 | `10` | BBR加速(开启/关闭/查看) | 开启（BBR + fq + 4K 调优）、关闭（切回 `cubic + fq_codel` 并更新持久化文件）、查看当前 sysctl 状态 |
 | `11` | 完全卸载 | 停止全部进程并清理 `/opt/suoha_quick`、订阅目录、端口记录、调优文件、cloudflared 配置、开机自启入口等 |
-| `12` | 更新脚本 | 从 GitHub Raw 获取最新脚本（直连失败自动切换 9 个公用 GitHub 代理），校验 shebang、`bash -n` 语法与 12 位版本号；显示新旧版本差异提示，备份旧脚本为 `.bak` 后原子替换并重新载入新版本主菜单 |
+| `12` | 更新脚本 | 从 `https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh` 获取最新脚本（直连失败自动切换 9 个公用 GitHub 代理），校验 shebang、`bash -n` 语法与 12 位版本号；显示新旧版本差异提示（远程版本更低或相同时需确认覆盖），备份旧脚本为 `.bak` 后原子替换并重新载入新版本主菜单 |
 | `0` | 退出脚本 | 退出交互菜单（不停止已运行服务） |
 
 > **说明**：
@@ -82,6 +84,13 @@ bash <(curl -fsSL https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs
   * `surge.conf`：适用于 Surge 的 Snell v4 双栈节点配置片段
   * `index.html`：空白防目录遍历文件
 * **自启与运行状态文件**：`/opt/suoha_quick/boot_start.sh`（开机启动脚本）、`/opt/suoha_quick/autostart.mode`（当前自启方式：`systemd` / `openrc` / `cron` / `rc-local`）、`/opt/suoha_quick/autostart.log`（开机自启启动记录）；systemd 模式下对应 `/etc/systemd/system/suoha-proxy.service`。
+
+### 源码维护与版本快照
+
+* **修改前快照**：每次修改 `proxy\sh.sh` 前，先将修改前的脚本原样复制为 `proxy\sh_YYYYMMDD_HHMMSS.sh`，便于随时回滚。
+* **修改后快照**：每次修改完成后生成与当前 `sh.sh` 字节完全一致的新快照，并记录 SHA256。
+* **版本号**：`SCRIPT_VERSION` 采用 12 位 `YYYYMMDD` + 4 位序号，主菜单顶部显示当前版本号；菜单 `12` 更新脚本时按该版本号比较新旧版本。
+* **提交与发布前校验**：使用 ShellCheck（目标 0 error）与 `bash -n` 检查语法，并确认脚本保持 LF 换行、无 BOM。
 
 
 ## 免责声明
