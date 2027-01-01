@@ -4,7 +4,8 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202612300001"
+SCRIPT_VERSION="202701010001"
+SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
 exec bash "$0" "$@"
@@ -670,6 +671,7 @@ systemctl disable cloudflared >/dev/null 2>&1 || true
 fi
 fi
 if [ "$keep_cf" != "1" ]; then
+remove_boot_autostart 1
 if [ -x /opt/suoha_quick/cloudflared-linux ]; then
 /opt/suoha_quick/cloudflared-linux service uninstall >/dev/null 2>&1 || true
 fi
@@ -726,9 +728,9 @@ fi
 sleep 0.5
 show_progress 90 "正在删除配置文件、内核调优与证书目录..."
 rm -rf /opt/suoha /opt/suoha_quick /etc/suoha_base_port /etc/suoha_sub_port /etc/suoha_sub_token \
-        /var/www/suoha_sub /usr/bin/suoha /etc/sysctl.d/99-suoha-4k.conf /etc/mita /var/run/mita /var/cache/mita \
+        /var/www/suoha_sub /usr/bin/suoha /usr/local/bin/suoha /etc/sysctl.d/99-suoha-4k.conf /etc/mita /var/run/mita /var/cache/mita \
         /etc/cloudflared
-rm -f /etc/systemd/system/cloudflared.service /etc/systemd/system/cloudflared-linux.service /usr/local/bin/cloudflared
+rm -f /etc/systemd/system/cloudflared.service /etc/systemd/system/cloudflared-linux.service /etc/systemd/system/suoha-proxy.service /etc/init.d/suoha-proxy /usr/local/bin/cloudflared
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
 systemctl daemon-reload >/dev/null 2>&1
 fi
@@ -2698,6 +2700,366 @@ collect_runtime_status
 render_nodes_and_outputs
 echo ""
 }
+function remove_boot_systemd_unit() {
+if command -v systemctl >/dev/null 2>&1; then
+systemctl disable suoha-proxy.service >/dev/null 2>&1 || true
+fi
+rm -f /etc/systemd/system/suoha-proxy.service /etc/systemd/system/multi-user.target.wants/suoha-proxy.service >/dev/null 2>&1
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+systemctl daemon-reload >/dev/null 2>&1 || true
+fi
+}
+function remove_boot_openrc_hook() {
+if command -v rc-update >/dev/null 2>&1; then
+rc-update del suoha-proxy default >/dev/null 2>&1 || true
+fi
+rm -f /etc/init.d/suoha-proxy >/dev/null 2>&1
+}
+function remove_boot_cron_hook() {
+if command -v crontab >/dev/null 2>&1; then
+local ct=""
+ct=$(crontab -l 2>/dev/null || true)
+if [ -n "$ct" ] && printf '%s\n' "$ct" | grep -qF 'suoha_quick/boot_start.sh'; then
+printf '%s\n' "$ct" | grep -vF 'suoha_quick/boot_start.sh' | grep -vF '# suoha-proxy-autostart' | crontab - >/dev/null 2>&1 || true
+fi
+fi
+}
+function remove_boot_rclocal_hook() {
+if [ -f /etc/rc.local ] && grep -qE 'suoha_quick/boot_start\.sh|# suoha-proxy-autostart' /etc/rc.local 2>/dev/null; then
+local tmp=""
+tmp=$(mktemp 2>/dev/null) || tmp="/etc/rc.local.suoha.$$"
+grep -vE 'suoha_quick/boot_start\.sh|# suoha-proxy-autostart' /etc/rc.local > "$tmp" 2>/dev/null || true
+cat "$tmp" > /etc/rc.local 2>/dev/null || true
+rm -f "$tmp"
+fi
+}
+function remove_boot_autostart() {
+local stop_now="${1:-0}"
+if [ "$stop_now" == "1" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+systemctl disable --now suoha-proxy.service >/dev/null 2>&1 || true
+fi
+remove_boot_systemd_unit
+remove_boot_openrc_hook
+remove_boot_cron_hook
+remove_boot_rclocal_hook
+rm -f /opt/suoha_quick/autostart.mode 2>/dev/null || true
+}
+function setup_boot_autostart() {
+local dir="/opt/suoha_quick"
+[ -d "$dir" ] || return 1
+local boot_tmp="$dir/.boot_start.sh.$$"
+cat > "$boot_tmp" <<'BOOT_EOF'
+#!/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+dir="/opt/suoha_quick"
+envf="$dir/restart.env"
+log="$dir/autostart.log"
+[ -f "$envf" ] || exit 0
+if [ -f "$log" ] && [ "$(wc -c < "$log" 2>/dev/null || echo 0)" -gt 262144 ]; then
+tail -n 500 "$log" > "$log.tmp" 2>/dev/null && mv -f "$log.tmp" "$log"
+fi
+exec >>"$log" 2>&1
+echo "=== suoha-proxy autostart $(date '+%Y-%m-%d %H:%M:%S') ==="
+cd "$dir" 2>/dev/null || true
+TUNNEL_MODE="2"
+IPS="4"
+PORT_ARGO_ENTRY=""
+SUB_PORT=""
+PASSWORD_ALL=""
+PORT_BROOK=""
+DISABLED_PROTOCOLS=""
+while IFS='=' read -r k v; do
+v="${v%$'\r'}"
+case "$k" in
+TUNNEL_MODE) TUNNEL_MODE="$v" ;;
+IPS) IPS="$v" ;;
+PORT_ARGO_ENTRY) PORT_ARGO_ENTRY="$v" ;;
+SUB_PORT) SUB_PORT="$v" ;;
+PASSWORD_ALL) PASSWORD_ALL="$v" ;;
+PORT_BROOK) PORT_BROOK="$v" ;;
+DISABLED_PROTOCOLS) DISABLED_PROTOCOLS="$v" ;;
+esac
+done < "$envf"
+function is_disabled() {
+case ",${DISABLED_PROTOCOLS}," in
+*",$1,"*) return 0 ;;
+esac
+return 1
+}
+sb_enabled=0
+for _p in argo_vless argo_trojan reality reality_grpc anytls naive hy2 tuic ss; do
+if ! is_disabled "$_p"; then
+sb_enabled=1
+break
+fi
+done
+argo_enabled=1
+if is_disabled argo_vless && is_disabled argo_trojan; then
+argo_enabled=0
+fi
+if [ "$sb_enabled" -eq 1 ] && [ -x "$dir/sing-box" ] && [ -f "$dir/singbox.json" ]; then
+nohup "$dir/sing-box" run -c "$dir/singbox.json" </dev/null >"$dir/singbox.log" 2>&1 &
+echo $! > "$dir/singbox.pid"
+echo "[start] sing-box pid=$!"
+else
+echo "[skip] sing-box"
+fi
+if [ "$argo_enabled" -eq 1 ] && command -v python3 >/dev/null 2>&1 && [ -f "$dir/argo_router.py" ]; then
+nohup python3 "$dir/argo_router.py" </dev/null >/dev/null 2>&1 &
+echo $! > "$dir/argo_router.pid"
+echo "[start] argo_router pid=$!"
+else
+echo "[skip] argo_router"
+fi
+if [ "$argo_enabled" -eq 1 ] && [ -x "$dir/cloudflared-linux" ]; then
+if [ "${TUNNEL_MODE:-2}" == "2" ]; then
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] && [ -f /etc/systemd/system/cloudflared.service ]; then
+systemctl enable cloudflared >/dev/null 2>&1 || true
+systemctl start cloudflared >/dev/null 2>&1 || true
+echo "[start] cloudflared.service"
+elif [ -f /etc/cloudflared/config.yml ]; then
+: > "$dir/cloudflared.log"
+nohup "$dir/cloudflared-linux" --edge-ip-version "${IPS:-4}" --config /etc/cloudflared/config.yml tunnel run </dev/null >"$dir/cloudflared.log" 2>&1 &
+echo $! > "$dir/cf_main.pid"
+echo "[start] cloudflared fixed pid=$!"
+else
+echo "[skip] cloudflared config missing"
+fi
+else
+nohup "$dir/cloudflared-linux" tunnel --url "http://127.0.0.1:${PORT_ARGO_ENTRY:-8880}" --no-autoupdate --edge-ip-version "${IPS:-4}" --protocol http2 </dev/null >"$dir/argo_main.log" 2>&1 &
+echo $! > "$dir/cf_main.pid"
+echo "[start] cloudflared quick pid=$!"
+fi
+else
+echo "[skip] cloudflared"
+fi
+if ! is_disabled snell && [ -x "$dir/snell-server" ] && [ -f "$dir/snell.conf" ]; then
+nohup "$dir/snell-server" -c "$dir/snell.conf" </dev/null >"$dir/snell.log" 2>&1 &
+snell_pid=$!
+echo "$snell_pid" > "$dir/snell.pid"
+sleep 0.4
+if ! kill -0 "$snell_pid" 2>/dev/null; then
+sed -i "s|::0|0.0.0.0|g" "$dir/snell.conf" 2>/dev/null
+nohup "$dir/snell-server" -c "$dir/snell.conf" </dev/null >"$dir/snell.log" 2>&1 &
+snell_pid=$!
+echo "$snell_pid" > "$dir/snell.pid"
+fi
+echo "[start] snell pid=$snell_pid"
+fi
+if ! is_disabled juicity && [ -x "$dir/juicity-server" ] && [ -f "$dir/juicity.json" ]; then
+nohup "$dir/juicity-server" run -c "$dir/juicity.json" </dev/null >"$dir/juicity.log" 2>&1 &
+echo $! > "$dir/juicity.pid"
+echo "[start] juicity pid=$!"
+fi
+if ! is_disabled brook && [ -x "$dir/brook" ] && [ -n "$PORT_BROOK" ] && [ -n "$PASSWORD_ALL" ]; then
+nohup "$dir/brook" server -l ":${PORT_BROOK}" -p "${PASSWORD_ALL}" </dev/null >"$dir/brook.log" 2>&1 &
+echo $! > "$dir/brook.pid"
+echo "[start] brook pid=$!"
+fi
+if ! is_disabled mieru && [ -f "$dir/mieru.json" ]; then
+mita_bin=""
+if [ -x "$dir/mita" ]; then
+mita_bin="$dir/mita"
+elif command -v mita >/dev/null 2>&1; then
+mita_bin=$(command -v mita)
+fi
+mita_unit=0
+mita_use_systemd=0
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ] && systemctl list-unit-files 2>/dev/null | grep -q '^mita\.service'; then
+mita_unit=1
+fi
+if [ "$mita_unit" -eq 1 ] && [ -n "$mita_bin" ] && [ "$mita_bin" != "$dir/mita" ]; then
+mita_use_systemd=1
+fi
+if [ -n "$mita_bin" ]; then
+if [ "$mita_use_systemd" -eq 1 ]; then
+systemctl daemon-reload >/dev/null 2>&1 || true
+systemctl enable mita >/dev/null 2>&1 || true
+systemctl restart mita >/dev/null 2>&1 || true
+echo "[start] mita.service"
+else
+if [ "$mita_unit" -eq 1 ]; then
+systemctl disable mita >/dev/null 2>&1 || true
+fi
+mkdir -p /var/run/mita /etc/mita /var/cache/mita
+nohup "$mita_bin" run </dev/null >"$dir/mita.log" 2>&1 &
+echo $! > "$dir/mita.pid"
+m_wait=0
+while [ ! -S /var/run/mita/mita.sock ] && [ "$m_wait" -lt 10 ]; do
+sleep 0.5
+m_wait=$((m_wait+1))
+done
+if [ -S /var/run/mita/mita.sock ]; then
+"$mita_bin" stop >/dev/null 2>&1 || true
+"$mita_bin" replace config "$dir/mieru.json" >"$dir/mita_apply.log" 2>&1 || "$mita_bin" apply config "$dir/mieru.json" >"$dir/mita_apply.log" 2>&1
+"$mita_bin" start >"$dir/mita_start.log" 2>&1
+echo "[start] mita"
+else
+echo "[warn] mita socket not ready"
+fi
+fi
+fi
+fi
+if ! is_disabled sudoku && [ -x "$dir/sudoku" ] && [ -f "$dir/sudoku.json" ]; then
+nohup "$dir/sudoku" -c "$dir/sudoku.json" </dev/null >"$dir/sudoku.log" 2>&1 &
+echo $! > "$dir/sudoku.pid"
+echo "[start] sudoku pid=$!"
+fi
+if [ -n "$SUB_PORT" ] && [ -d /var/www/suoha_sub ] && command -v python3 >/dev/null 2>&1; then
+nohup python3 -m http.server "$SUB_PORT" --bind :: --directory /var/www/suoha_sub </dev/null >/dev/null 2>&1 &
+echo $! > "$dir/sub_http.pid"
+echo "[start] sub_http pid=$! port=$SUB_PORT"
+fi
+echo "=== done ==="
+exit 0
+BOOT_EOF
+if ! bash -n "$boot_tmp" 2>/dev/null; then
+rm -f "$boot_tmp"
+echo -e "${RED}开机自启启动脚本语法校验失败。${NC}"
+return 1
+fi
+chmod 700 "$boot_tmp" 2>/dev/null || true
+mv -f "$boot_tmp" "$dir/boot_start.sh" 2>/dev/null || { rm -f "$boot_tmp"; return 1; }
+local mode="none"
+if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+remove_boot_openrc_hook
+remove_boot_cron_hook
+remove_boot_rclocal_hook
+mkdir -p /etc/systemd/system >/dev/null 2>&1
+local unit_tmp="/etc/systemd/system/.suoha-proxy.service.$$"
+cat > "$unit_tmp" <<'UNIT_EOF'
+[Unit]
+Description=Suoha Quick Proxy Services Autostart
+Wants=network-online.target
+After=network-online.target network.target
+ConditionPathExists=/opt/suoha_quick/boot_start.sh
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/bash /opt/suoha_quick/boot_start.sh
+TimeoutStartSec=0
+User=root
+
+[Install]
+WantedBy=multi-user.target
+UNIT_EOF
+mv -f "$unit_tmp" /etc/systemd/system/suoha-proxy.service 2>/dev/null || rm -f "$unit_tmp"
+systemctl daemon-reload >/dev/null 2>&1 || true
+if systemctl enable suoha-proxy.service >/dev/null 2>&1; then
+mode="systemd"
+else
+rm -f /etc/systemd/system/suoha-proxy.service 2>/dev/null || true
+fi
+elif command -v rc-update >/dev/null 2>&1 && [ -d /etc/init.d ] && { command -v openrc-run >/dev/null 2>&1 || [ -x /sbin/openrc-run ] || [ -x /usr/sbin/openrc-run ]; }; then
+remove_boot_systemd_unit
+remove_boot_cron_hook
+remove_boot_rclocal_hook
+cat > /etc/init.d/suoha-proxy <<'OPENRC_EOF'
+#!/sbin/openrc-run
+description="Suoha Quick Proxy Services Autostart"
+depend() {
+need net
+after firewall
+}
+start() {
+ebegin "Starting Suoha proxy services"
+/bin/bash /opt/suoha_quick/boot_start.sh
+eend $?
+}
+stop() {
+ebegin "Stopping Suoha proxy services"
+pkill -f '/opt/suoha_quick/' >/dev/null 2>&1 || true
+pkill -f 'http.server .*--directory /var/www/suoha_sub' >/dev/null 2>&1 || true
+eend 0
+}
+OPENRC_EOF
+chmod +x /etc/init.d/suoha-proxy 2>/dev/null || true
+if rc-update add suoha-proxy default >/dev/null 2>&1; then
+mode="openrc"
+fi
+elif command -v crontab >/dev/null 2>&1; then
+remove_boot_systemd_unit
+remove_boot_openrc_hook
+remove_boot_rclocal_hook
+local cron_tmp=""
+cron_tmp=$(mktemp 2>/dev/null) || cron_tmp="/tmp/suoha_cron.$$"
+{
+crontab -l 2>/dev/null | grep -vF 'suoha_quick/boot_start.sh' | grep -vF '# suoha-proxy-autostart'
+echo '# suoha-proxy-autostart'
+echo '@reboot /bin/bash /opt/suoha_quick/boot_start.sh >/dev/null 2>&1'
+} > "$cron_tmp"
+if crontab "$cron_tmp" >/dev/null 2>&1; then
+mode="cron"
+fi
+rm -f "$cron_tmp"
+else
+remove_boot_systemd_unit
+remove_boot_openrc_hook
+remove_boot_cron_hook
+if [ -f /etc/rc.local ]; then
+if ! grep -qF 'suoha_quick/boot_start.sh' /etc/rc.local 2>/dev/null; then
+local rc_tmp=""
+rc_tmp=$(mktemp 2>/dev/null) || rc_tmp="/etc/rc.local.suoha.$$"
+awk '/^[[:space:]]*exit[[:space:]]+0[[:space:]]*$/ && !done { print "/bin/bash /opt/suoha_quick/boot_start.sh >/dev/null 2>&1 &"; done=1 } { print } END { if (!done) print "/bin/bash /opt/suoha_quick/boot_start.sh >/dev/null 2>&1 &" }' /etc/rc.local > "$rc_tmp"
+cat "$rc_tmp" > /etc/rc.local
+rm -f "$rc_tmp"
+fi
+else
+cat > /etc/rc.local <<'RCLOCAL_EOF'
+#!/bin/sh -e
+# suoha-proxy-autostart
+/bin/bash /opt/suoha_quick/boot_start.sh >/dev/null 2>&1 &
+exit 0
+RCLOCAL_EOF
+fi
+chmod +x /etc/rc.local 2>/dev/null || true
+if grep -qF 'suoha_quick/boot_start.sh' /etc/rc.local 2>/dev/null; then
+mode="rc-local"
+fi
+fi
+if [ "$mode" == "none" ]; then
+rm -f "$dir/autostart.mode" 2>/dev/null || true
+echo -e "${RED}开机自启配置失败：未找到可用的 systemd / OpenRC / cron / rc.local 入口。${NC}"
+return 1
+fi
+echo "$mode" > "$dir/autostart.mode"
+local env_disabled=""
+if [ -f "$dir/restart.env" ]; then
+env_disabled=$(sed -n 's/^DISABLED_PROTOCOLS=//p' "$dir/restart.env" 2>/dev/null | head -n 1 | tr -d '\r')
+fi
+local argo_disabled=0
+local mieru_disabled=0
+if printf ',%s,' "$env_disabled" | grep -q ',argo_vless,' && printf ',%s,' "$env_disabled" | grep -q ',argo_trojan,'; then
+argo_disabled=1
+fi
+if printf ',%s,' "$env_disabled" | grep -q ',mieru,'; then
+mieru_disabled=1
+fi
+if [ "$mode" == "systemd" ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+if [ -f /etc/systemd/system/cloudflared.service ]; then
+if [ "$argo_disabled" -eq 1 ]; then
+systemctl disable --now cloudflared >/dev/null 2>&1 || true
+else
+systemctl enable cloudflared >/dev/null 2>&1 || true
+fi
+fi
+if systemctl list-unit-files 2>/dev/null | grep -q '^mita\.service'; then
+if [ "$mieru_disabled" -eq 1 ] || [ -x "$dir/mita" ]; then
+systemctl disable --now mita >/dev/null 2>&1 || true
+elif command -v mita >/dev/null 2>&1; then
+systemctl enable mita >/dev/null 2>&1 || true
+fi
+fi
+fi
+case "$mode" in
+systemd) echo -e "${GREEN}开机自启已启用: systemd (suoha-proxy.service)${NC}" ;;
+openrc) echo -e "${GREEN}开机自启已启用: OpenRC (/etc/init.d/suoha-proxy)${NC}" ;;
+cron) echo -e "${GREEN}开机自启已启用: cron @reboot${NC}" ;;
+rc-local) echo -e "${GREEN}开机自启已启用: /etc/rc.local${NC}" ;;
+esac
+return 0
+}
 function port_label_cn() {
 case "$1" in
 argo_entry) echo "Argo 本地入口" ;;
@@ -3268,6 +3630,126 @@ echo -e "  新订阅与节点文件已生成，请重新导入订阅（主菜单
 pause_any_key
 done
 }
+function get_script_update_target() {
+local src="${BASH_SOURCE[0]}"
+if [ -n "$src" ] && [[ "$src" != /dev/fd/* && "$src" != /proc/* ]] && [ -f "$src" ]; then
+local real=""
+real=$(readlink -f "$src" 2>/dev/null || true)
+if [ -n "$real" ] && [ -f "$real" ]; then
+echo "$real"
+return 0
+fi
+echo "$src"
+return 0
+fi
+echo "/usr/local/bin/suoha"
+return 0
+}
+function feature_update_script() {
+clear
+echo -e "${CYAN}==================================================================${NC}"
+echo -e "${GREEN}   更新脚本${NC}"
+echo -e "${CYAN}==================================================================${NC}"
+echo -e "当前版本: ${SCRIPT_VERSION}"
+echo -e "更新源  : ${SCRIPT_UPDATE_URL}"
+show_progress 15 "正在获取最新脚本..."
+local tmp_file=""
+tmp_file=$(mktemp 2>/dev/null) || tmp_file="/tmp/suoha_update.$$.sh"
+if ! github_download_with_fallback "$SCRIPT_UPDATE_URL" "$tmp_file" nonempty 10 60; then
+rm -f "$tmp_file"
+echo -e "\n${RED}下载最新脚本失败：GitHub 直连与全部公用代理均不可用。${NC}"
+pause_any_key
+return 1
+fi
+if ! head -n 1 "$tmp_file" 2>/dev/null | grep -q '^#!'; then
+echo -e "\n${RED}下载内容不是有效的 Shell 脚本（缺少 shebang），已取消更新。${NC}"
+rm -f "$tmp_file"
+pause_any_key
+return 1
+fi
+if ! bash -n "$tmp_file" 2>/dev/null; then
+echo -e "\n${RED}下载的新脚本未通过 bash -n 语法校验，已取消更新。${NC}"
+rm -f "$tmp_file"
+pause_any_key
+return 1
+fi
+local remote_version=""
+remote_version=$(sed -nE 's/^SCRIPT_VERSION="([0-9]{12})"$/\1/p' "$tmp_file" | head -n 1)
+if [ -z "$remote_version" ]; then
+echo -e "\n${RED}下载的新脚本缺少合法的 SCRIPT_VERSION，已取消更新。${NC}"
+rm -f "$tmp_file"
+pause_any_key
+return 1
+fi
+echo -e "远端版本: ${remote_version}"
+local do_update=0
+if [ "$remote_version" == "$SCRIPT_VERSION" ]; then
+echo -e "${YELLOW}远端版本与当前版本一致。${NC}"
+read -r -p "是否仍要覆盖更新？[y/N]: " do_update || do_update=""
+case "$do_update" in y|Y) do_update=1 ;; *) do_update=0 ;; esac
+elif (( 10#$remote_version < 10#$SCRIPT_VERSION )); then
+echo -e "${YELLOW}远端版本低于当前版本（可能新版尚未推送到 GitHub）。${NC}"
+read -r -p "是否强制覆盖为远端版本？[y/N]: " do_update || do_update=""
+case "$do_update" in y|Y) do_update=1 ;; *) do_update=0 ;; esac
+else
+do_update=1
+fi
+if [ "$do_update" != "1" ]; then
+echo -e "${YELLOW}已取消更新脚本。${NC}"
+rm -f "$tmp_file"
+pause_any_key
+return 0
+fi
+local target=""
+target=$(get_script_update_target)
+local target_dir="${target%/*}"
+if [ -n "$target_dir" ] && [ ! -d "$target_dir" ]; then
+mkdir -p "$target_dir" 2>/dev/null || true
+fi
+if [ ! -d "$target_dir" ]; then
+echo -e "${RED}无法创建脚本目标目录: ${target_dir}${NC}"
+rm -f "$tmp_file"
+pause_any_key
+return 1
+fi
+local had_old=0
+if [ -f "$target" ]; then
+had_old=1
+cp -f "$target" "${target}.bak" 2>/dev/null || true
+fi
+local new_path="${target}.new.$$"
+if ! cp -f "$tmp_file" "$new_path" 2>/dev/null; then
+echo -e "${RED}无法写入新脚本: ${new_path}${NC}"
+rm -f "$tmp_file" "$new_path"
+pause_any_key
+return 1
+fi
+if ! bash -n "$new_path" 2>/dev/null; then
+echo -e "${RED}目标副本校验失败，已取消替换。${NC}"
+rm -f "$tmp_file" "$new_path"
+pause_any_key
+return 1
+fi
+chmod +x "$new_path" 2>/dev/null || true
+if ! mv -f "$new_path" "$target" 2>/dev/null; then
+echo -e "${RED}替换脚本失败: ${target}${NC}"
+rm -f "$tmp_file" "$new_path"
+pause_any_key
+return 1
+fi
+rm -f "$tmp_file"
+if [ "$target" == "/usr/local/bin/suoha" ]; then
+echo -e "${GREEN}脚本已更新并保存到 /usr/local/bin/suoha（后续可直接运行 suoha）${NC}"
+else
+echo -e "${GREEN}脚本已更新: ${target}${NC}"
+fi
+if [ "$had_old" -eq 1 ]; then
+echo -e "${CYAN}旧版本备份: ${target}.bak${NC}"
+fi
+echo -e "${CYAN}正在重新载入新版本主菜单...${NC}"
+sleep 1
+exec bash "$target"
+}
 function feature_bbr_enable() {
 optimize_network_4k
 echo ""
@@ -3517,7 +3999,7 @@ function show_all_logs_summary() {
 local dir="/opt/suoha_quick"
 local f
 local any=0
-for f in singbox.log cloudflared.log argo_main.log snell.log juicity.log brook.log mita.log mita_apply.log mita_start.log sudoku.log; do
+for f in singbox.log cloudflared.log argo_main.log snell.log juicity.log brook.log mita.log mita_apply.log mita_start.log sudoku.log autostart.log; do
 if [ -s "$dir/$f" ]; then
 any=1
 echo -e "${CYAN}----- ${dir}/${f} (最后 20 行) -----${NC}"
@@ -3639,6 +4121,44 @@ else
 echo -e "  ${RED}[缺失]${NC} /var/www/suoha_sub/${sub_token}/sub.txt"
 fi
 fi
+echo -e "\n${CYAN}---- 开机自启状态 ----${NC}"
+local auto_mode=""
+if [ -f "$dir/autostart.mode" ]; then
+auto_mode=$(tr -d ' \r\n' < "$dir/autostart.mode" 2>/dev/null)
+fi
+case "$auto_mode" in
+systemd)
+if command -v systemctl >/dev/null 2>&1 && systemctl is-enabled --quiet suoha-proxy.service 2>/dev/null; then
+echo -e "  ${GREEN}[已启用]${NC} systemd: suoha-proxy.service"
+else
+echo -e "  ${RED}[未启用]${NC} systemd: suoha-proxy.service"
+fi
+;;
+openrc)
+if [ -f /etc/init.d/suoha-proxy ] && command -v rc-update >/dev/null 2>&1 && rc-update show default 2>/dev/null | grep -q 'suoha-proxy'; then
+echo -e "  ${GREEN}[已启用]${NC} OpenRC: /etc/init.d/suoha-proxy"
+else
+echo -e "  ${RED}[未启用]${NC} OpenRC: /etc/init.d/suoha-proxy"
+fi
+;;
+cron)
+if command -v crontab >/dev/null 2>&1 && crontab -l 2>/dev/null | grep -qF '/opt/suoha_quick/boot_start.sh'; then
+echo -e "  ${GREEN}[已启用]${NC} cron @reboot: /opt/suoha_quick/boot_start.sh"
+else
+echo -e "  ${RED}[未启用]${NC} cron @reboot"
+fi
+;;
+rc-local)
+if [ -x /etc/rc.local ] && grep -qF '/opt/suoha_quick/boot_start.sh' /etc/rc.local 2>/dev/null; then
+echo -e "  ${GREEN}[已启用]${NC} /etc/rc.local"
+else
+echo -e "  ${RED}[未启用]${NC} /etc/rc.local"
+fi
+;;
+*)
+echo -e "  ${YELLOW}[未配置]${NC} 可执行菜单 3 重启服务或重新安装以注册开机自启"
+;;
+esac
 }
 function feature_view_logs() {
 while true; do
@@ -4497,7 +5017,9 @@ node_tag_source="自动获取机房归属"
 fi
 fi
 render_nodes_and_outputs
+setup_boot_autostart || true
 show_progress 100 "全部协议部署完成！"
+echo ""
 sleep 0.6
 show_nodes_info
 }
@@ -4740,6 +5262,9 @@ started=$((started+1))
 fi
 show_progress 100 "重启完成！已启动 ${started} 个服务，失败 ${failed} 个。"
 echo ""
+if ! setup_boot_autostart; then
+echo -e "${RED}提示: 开机自启配置失败，重启后代理服务可能不会自动启动。${NC}"
+fi
 echo -e "${GREEN}服务已按 restart.env 记录重新拉起。${NC}"
 if [ "$TUNNEL_MODE" == "1" ]; then
 echo -e "${YELLOW}提示: 临时隧道(Quick Tunnel)重启后会分配新的 trycloudflare 域名，节点文件中的旧域名不会自动刷新；如 Argo 节点不通请重新执行「1. 安装/重装」。${NC}"
@@ -4770,9 +5295,10 @@ echo -e "  8. ${GREEN}协议管理(删除/恢复某个协议)${NC}"
 echo -e "  9. ${GREEN}查看运行日志${NC}"
 echo -e " 10. ${GREEN}BBR加速(开启/关闭/查看)${NC}"
 echo -e " 11. ${RED}完全卸载${NC}"
+echo -e " 12. ${GREEN}更新脚本${NC}"
 echo -e "  0. ${YELLOW}退出脚本${NC}"
 echo -e "${CYAN}==================================================================${NC}"
-read -p "请输入选项 [0-11]: " menu_choice || { echo ""; exit 0; }
+read -p "请输入选项 [0-12]: " menu_choice || { echo ""; exit 0; }
 case "$menu_choice" in
 1) quicktunnel_all_in_one ;;
 2) show_nodes_info ;;
@@ -4788,6 +5314,7 @@ case "$menu_choice" in
 uninstall_all
 pause_any_key
 ;;
+12) feature_update_script ;;
 0) exit 0 ;;
 *) echo -e "${RED}无效选项，请重新输入！${NC}"; sleep 1 ;;
 esac
