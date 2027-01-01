@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701010002"
+SCRIPT_VERSION="202701010003"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/-/refs/heads/main/sh.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -5365,14 +5365,15 @@ echo ""
 ui_section "运维与更新"
 ui_item "9" "查看运行日志" "日志、进程、端口与自启状态"
 ui_item "10" "BBR加速(开启/关闭/查看)" "TCP 拥塞控制与内核调优"
-ui_item "11" "完全卸载" "停止并清理全部组件与自启" "$RED"
-ui_item "12" "更新脚本" "从 GitHub 同步最新版本"
+ui_item "11" "更新脚本" "从 GitHub 同步最新版本"
+ui_item "12" "完全卸载" "停止并清理全部组件与自启" "$RED"
 echo ""
 ui_rule "$CYAN" 64
 ui_item "0" "退出脚本" "保持后台服务继续运行" "$YELLOW"
 ui_rule "$CYAN" 64
 echo ""
-read -r -p "  ${CYAN}${BOLD}➜${NC} 请输入选项 [0-12]: " menu_choice || { echo ""; exit 0; }
+echo -ne "  ${CYAN}${BOLD}➜${NC} 请输入选项 [0-12]: "
+read -r menu_choice || { echo ""; exit 0; }
 case "$menu_choice" in
 1) quicktunnel_all_in_one ;;
 2) show_nodes_info ;;
@@ -5384,11 +5385,11 @@ case "$menu_choice" in
 8) feature_protocol_management ;;
 9) feature_view_logs ;;
 10) feature_bbr_menu ;;
-11)
+11) feature_update_script ;;
+12)
 uninstall_all
 pause_any_key
 ;;
-12) feature_update_script ;;
 0) exit 0 ;;
 *) echo -e "${RED}无效选项，请重新输入！${NC}"; sleep 1 ;;
 esac
