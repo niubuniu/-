@@ -4,7 +4,7 @@ export PATH=$PATH:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin
 ACTION="${1:-}"
 VPS_MODE="1"
 NAT_SUB_PORT=""
-SCRIPT_VERSION="202701020002"
+SCRIPT_VERSION="202701020005"
 SCRIPT_UPDATE_URL="https://raw.githubusercontent.com/niubuniu/allinone-proxy/refs/heads/main/allinone.sh"
 if [ -z "$BASH_VERSION" ]; then
 if command -v bash >/dev/null 2>&1; then
@@ -103,7 +103,7 @@ fi
 function select_vps_mode() {
 clear
 ui_rule "$CYAN" 64
-ui_title "代理全协议梭哈部署 - 请选择服务器类型"
+ui_title "allinone部署 - 请选择服务器类型"
 ui_rule "$CYAN" 64
 echo -e "  1. ${GREEN}独立IP VPS${NC} (有公网入站端口，自动分配直连端口段)"
 echo -e "  2. ${GREEN}NAT VPS${NC}    (无公网入站端口，仅保留 Argo + IPv6 节点，手动填写可用端口用于订阅)"
@@ -870,7 +870,7 @@ systemctl daemon-reload >/dev/null 2>&1
 fi
 sysctl --system >/dev/null 2>&1
 show_progress 100 "卸载清理完成！"
-echo -e "\n所有梭哈全协议服务、内核网络调优及订阅文件已彻底清理完成。"
+echo -e "\nallinone协议服务、内核网络调优及订阅文件已彻底清理完成。"
 }
 function show_nodes_info() {
 clear
@@ -2850,7 +2850,7 @@ no_direct_msg="NAT 模式下未检测到可用公网 IPv6，已跳过直连协�
 no_snell_msg="NAT 模式下未检测到可用公网 IPv6，已跳过 Snell 生成"
 fi
 cat > /opt/allinone_quick/v2ray.txt <<EOF
-======================= 一键全协议梭哈节点列表 ========================
+======================= allinone节点列表 ========================
 [v2ray.txt 生成脚本版本]: ${SCRIPT_VERSION}
 [运行模式]: ${vps_mode_label}
 [核心运行状态]:
@@ -2882,7 +2882,7 @@ $(echo -e "${extra_nodes_display:-${no_direct_msg}}")
 $(echo -e "${snell_display_lines:-${no_snell_msg}}")
 ======================== 端口与证书说明 ========================
 - 固定直连端口段: ${port_reality} - ${port_sudoku} (已永久保存至 /etc/allinone_base_port，重复运行不换端口)
-- 订阅服务端口: ${sub_port} | 随机安全路径: /${sub_token} (已永久保存，重新梭哈无需重新导入)
+- 订阅服务端口: ${sub_port} | 随机安全路径: /${sub_token} (已永久保存，重新安装无需重新导入)
 - 全链路 0-RTT 已启用: WS EarlyData=2048 / TUIC 0-RTT Handshake / TCP Fast Open (TFO)
 - Argo 节点 443 端口可按需替换为 CF 其它 TLS 端口: 2053, 2083, 2087, 2096, 8443
 - Clash Argo 节点已启用 ECH (query-server-name: cloudflare-ech.com)，需 Mihomo 内核支持 DoH 使用
@@ -5009,7 +5009,7 @@ done
 function quicktunnel_all_in_one() {
 clear
 ui_rule "$CYAN" 64
-ui_title "一键全协议梭哈部署启动中 (14协议全栈 + 0-RTT + ECH + 4K内核调优)"
+ui_title "allinone协议部署启动中"
 echo -e "  ${DIM}Sing-box主力 + 单Argo双路径 + Snell双栈 + SS-IPv6${NC}"
 ui_rule "$CYAN" 64
 echo ""
